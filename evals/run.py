@@ -39,20 +39,31 @@ CASES_DIR = Path(__file__).resolve().parent / "cases"
 MAX_DISTANCE = 5  # a finding further than this from every seeded item is unmatched
 EVALS_DIR = "evals"  # inside <dest>/.git: holds task.md and, for baseline runs, findings.json
 LEDGER_PARTS = ("craftsman", "ledger.json")
-SIZES = ("small", "large")
+SIZES = ("small", "large", "xl")
 
 KINDS = (
     "aliasing",
+    "auth-bypass",
     "cache-key-missing-param",
+    "contract-break",
     "empty-as-missing",
+    "exhausted-iterator",
     "help-contradicts-code",
     "incomplete-propagation",
+    "inconsistent-sibling",
+    "injection",
+    "lost-update",
+    "missed-call-site",
     "non-atomic-write",
     "off-by-one-boundary",
+    "ordering-assumption",
     "path-traversal",
     "platform-dependence",
     "qualifier-not-implemented",
+    "resource-leak",
+    "stale-cache",
     "swallowed-error",
+    "unit-mismatch",
     "weak-test",
 )
 
@@ -107,7 +118,7 @@ class Case:
     path: Path
     defects: tuple[Defect, ...]
     decoys: tuple[Decoy, ...]
-    size: str = "small"  # "large" cases are 400-700 changed lines in 10-15 files, see README
+    size: str = "small"  # "large": 400-700 changed lines in 10-15 files; "xl": 900-4000 in 15-70 files
 
 
 @dataclass(frozen=True)

@@ -266,7 +266,7 @@ class SuiteTests(unittest.TestCase):
         self.assertEqual(covered, set(run.KINDS))
         for case in self.cases:
             self.assertIn(case.size, run.SIZES)
-            allowed = (1, 2) if case.size == "small" else (2, 3, 4)
+            allowed = {"small": (1, 2), "large": (2, 3, 4), "xl": (3, 4, 5, 6)}[case.size]
             self.assertIn(len(case.decoys), allowed, case.id)
 
     def test_case_layout(self) -> None:
@@ -294,6 +294,15 @@ class SuiteTests(unittest.TestCase):
                 if case.size == "small":
                     self.assertLessEqual(sum(len(t) for t in base.values()), 200)
                     self.assertTrue(0 < changed <= 150, str(changed))
+                elif case.size == "xl":
+                    self.assertTrue(900 <= changed <= 4000, f"{changed} changed lines")
+                    self.assertTrue(15 <= files <= 70, f"{files} changed files")
+                    self.assertTrue(6 <= len(case.defects) <= 10, "xl cases seed 6 to 10 defects")
+                    unchanged = {name for name in set(base) & set(head) if base[name] == head[name]}
+                    ripple = [d for d in case.defects if any(loc.file in unchanged for loc in d.locations)]
+                    self.assertGreaterEqual(
+                        len(ripple), 2, "xl cases need 2 defects whose symptom is in a file the change leaves alone"
+                    )
                 else:
                     self.assertTrue(400 <= changed <= 700, f"{changed} changed lines")
                     self.assertTrue(10 <= files <= 15, f"{files} changed files")

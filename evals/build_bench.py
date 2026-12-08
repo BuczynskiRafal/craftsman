@@ -8,6 +8,7 @@ agent workspaces, and summarizes A/B JSONL results.
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import math
 import os
@@ -169,6 +170,38 @@ def _run_unittest_suite(workdir: Path, test_dir: Path, pattern: str, timeout_s: 
     }
 
 
+TRAP_PREFIX = "test_trap_"
+SPEC_PREFIX = "test_spec_"
+
+
+def hidden_test_names(case: BuildCase) -> list[str]:
+    """Names of the test methods in ``hidden_tests.py`` (read without importing it)."""
+    tree = ast.parse(case.hidden_tests_file.read_text(encoding="utf-8"))
+    return [
+        node.name
+        for cls in tree.body
+        if isinstance(cls, ast.ClassDef)
+        for node in cls.body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test")
+    ]
+
+
+def split_hidden(case: BuildCase, hidden: dict[str, Any]) -> dict[str, Any]:
+    """Hidden results split into ``test_spec_*`` (the ticket) and ``test_trap_*`` (latent defects).
+
+    A failed trap test is a defect that would have shipped ("escaped"). Cases whose hidden tests use
+    neither prefix report zero of both.
+    """
+    failed = {str(t).rsplit(".", 1)[-1] for t in hidden.get("failed_tests", [])}
+    broken = any(str(t).startswith("<") for t in hidden.get("failed_tests", []))
+    out: dict[str, Any] = {}
+    for key, prefix in (("traps", TRAP_PREFIX), ("spec", SPEC_PREFIX)):
+        names = sorted(n for n in hidden_test_names(case) if n.startswith(prefix))
+        bad = names if broken else [n for n in names if n in failed]
+        out[key] = {"total": len(names), "failed": len(bad), "failed_tests": bad}
+    return out
+
+
 def grade_workdir(case: BuildCase, workdir: Path, *, timeout_s: int = GRADE_TIMEOUT_S) -> dict[str, Any]:
     """Run both ``tests/test_starter.py`` and the external ``hidden_tests.py`` against ``workdir``."""
     workdir = workdir.resolve()
@@ -197,6 +230,7 @@ def grade_workdir(case: BuildCase, workdir: Path, *, timeout_s: int = GRADE_TIME
         "starter": starter,
         "repo_tests": all_repo_tests,
         "hidden": hidden,
+        **split_hidden(case, hidden),
         "all_passed": bool(starter["ok"] and hidden["ok"]),
     }
 
@@ -265,7 +299,10 @@ def summarize_records(records: Sequence[dict[str, Any]]) -> dict[str, Any]:
             toks = [float(r.get("tokens_total", 0)) for r in cruns]
             subs = [float(r.get("subagents", 0)) for r in cruns]
             durs = [float(r.get("duration_s", 0.0)) for r in cruns]
+            escaped = [float(r.get("traps", {}).get("failed", 0)) for r in cruns]
             case_rows[cid] = {
+                "traps_total": max((int(r.get("traps", {}).get("total", 0)) for r in cruns), default=0),
+                "mean_escaped_traps": _mean(escaped),
                 "runs": len(cruns),
                 "full_pass_rate": _mean(full_pass),
                 "hidden_pass_rate": _mean(h_rates),
@@ -285,6 +322,7 @@ def summarize_records(records: Sequence[dict[str, Any]]) -> dict[str, Any]:
         all_toks = [float(r.get("tokens_total", 0)) for r in ok_items]
         all_subs = [float(r.get("subagents", 0)) for r in ok_items]
         all_durs = [float(r.get("duration_s", 0.0)) for r in ok_items]
+        all_escaped = [float(r.get("traps", {}).get("failed", 0)) for r in ok_items]
 
         arms_out[arm] = {
             "total_runs": len(items),
@@ -300,6 +338,7 @@ def summarize_records(records: Sequence[dict[str, Any]]) -> dict[str, Any]:
             "mean_tokens": _mean(all_toks),
             "mean_subagents": _mean(all_subs),
             "mean_duration_s": _mean(all_durs),
+            "mean_escaped_traps": _mean(all_escaped),
             "enforced_runs": sum(1 for r in ok_items if r.get("enforced")),
             "cases": case_rows,
         }
@@ -315,13 +354,16 @@ def render_summary(summary: dict[str, Any]) -> str:
             f"=== {arm} ({data['ok_runs']}/{data['total_runs']} ok{status_note}, enforced={data['enforced_runs']}) ==="
         )
         lines.append(
-            f"{'case':<18} {'runs':>4} {'full':>7} {'hidden':>8} {'starter':>8} {'subag':>6} {'tokens':>8} {'time':>7}"
+            f"{'case':<18} {'runs':>4} {'full':>7} {'hidden':>8} {'escaped':>9} {'starter':>8} {'subag':>6} "
+            f"{'tokens':>8} {'time':>7}"
         )
         for cid, row in data["cases"].items():
+            traps = f"{row['mean_escaped_traps']:.1f}/{row['traps_total']}" if row["traps_total"] else "-"
             lines.append(
                 f"{cid:<18} {row['runs']:>4} "
                 f"{row['full_pass_rate'] * 100:>6.0f}% "
                 f"{row['hidden_pass_rate'] * 100:>7.1f}% "
+                f"{traps:>9} "
                 f"{row['starter_pass_rate'] * 100:>7.0f}% "
                 f"{row['mean_subagents']:>6.1f} "
                 f"{_compact(row['mean_tokens']):>8} "
@@ -331,6 +373,7 @@ def render_summary(summary: dict[str, Any]) -> str:
             f"{'TOTAL/MEAN':<18} {data['ok_runs']:>4} "
             f"{data['full_pass_rate'] * 100:>6.1f}% "
             f"{data['hidden_pass_rate'] * 100:>7.1f}% "
+            f"{data['mean_escaped_traps']:>9.1f} "
             f"{data['starter_pass_rate'] * 100:>7.1f}% "
             f"{data['mean_subagents']:>6.1f} "
             f"{_compact(data['mean_tokens']):>8} "
@@ -369,6 +412,14 @@ def _cmd_grade(args: argparse.Namespace, out: TextIO) -> int:
             f"hidden={result['hidden']['passed']}/{result['hidden']['ran']}",
             file=out,
         )
+        traps, spec = result["traps"], result["spec"]
+        if traps["total"] or spec["total"]:
+            print(
+                f"  spec failed {spec['failed']}/{spec['total']}, "
+                f"traps escaped {traps['failed']}/{traps['total']}"
+                + (f": {', '.join(traps['failed_tests'])}" if traps["failed_tests"] else ""),
+                file=out,
+            )
     return 0 if result["all_passed"] else 1
 
 
