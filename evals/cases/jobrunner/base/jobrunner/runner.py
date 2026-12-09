@@ -18,7 +18,7 @@ from jobrunner.executor import SequentialExecutor
 from jobrunner.graph import Graph
 from jobrunner.hooks import HookManager
 from jobrunner.lock import RunLock
-from jobrunner.metrics import Metrics
+from jobrunner.metrics import ErrorCounter, Metrics
 from jobrunner.result import JobResult
 from jobrunner.state import StateFile
 from jobrunner.status import Status
@@ -90,10 +90,13 @@ class Runner:
             run_id = new_run_id(self.clock)
             state.begin_run(run_id)
             metrics = Metrics()
+            errors = ErrorCounter(metrics)
+            errors.install(self.hooks)
             executor = SequentialExecutor(sub, self.hooks, metrics, state, self.clock, fail_fast)
             try:
                 results = executor.run(run_id, satisfied)
             finally:
+                errors.uninstall(self.hooks)
                 state.save()
             summary = summarize(run_id, results)
             self.store.save_run(run_id, results, summary.to_dict(), metrics.snapshot())

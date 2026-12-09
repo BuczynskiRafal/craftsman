@@ -18,7 +18,7 @@ from jobrunner.executor import Executor
 from jobrunner.graph import Graph
 from jobrunner.hooks import HookManager
 from jobrunner.lock import RunLock
-from jobrunner.metrics import Metrics
+from jobrunner.metrics import ErrorCounter, Metrics
 from jobrunner.result import JobResult
 from jobrunner.state import StateFile
 from jobrunner.status import Status
@@ -102,6 +102,8 @@ class Runner:
             run_id = new_run_id(self.clock)
             state.begin_run(run_id)
             metrics = Metrics()
+            errors = ErrorCounter(metrics)
+            errors.install(self.hooks)
             count = min(self._workers(workers), max(len(sub), 1))
             executor = Executor(
                 sub,
@@ -116,6 +118,7 @@ class Runner:
             try:
                 results = executor.run(run_id, satisfied)
             finally:
+                errors.uninstall(self.hooks)
                 state.end_run()
                 state.save()
             summary = summarize(run_id, results)

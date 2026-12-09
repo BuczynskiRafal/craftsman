@@ -61,7 +61,7 @@ class SpecTests(RetryTestCase):
             {"deadline_ms": 0},
             {"deadline_ms": -100},
         ):
-            with self.subTest(bad=bad), self.assertRaises(ConfigError):
+            with self.assertRaises(ConfigError, msg=repr(bad)):
                 policy(**bad)
         self.assertTrue(issubclass(syncer.DeadlineExceeded, SyncError))
 
@@ -191,7 +191,7 @@ class TrapTests(RetryTestCase):
             {"base_delay_ms": True},
             {"max_attempts": 2.0},
         ):
-            with self.subTest(bad=bad), self.assertRaises(ConfigError):
+            with self.assertRaises(ConfigError, msg=repr(bad)):
                 policy(**bad)
         self.assertEqual(policy(multiplier=2).multiplier, 2)
         self.assertEqual(policy(multiplier=1.5, deadline_ms=250).deadline_ms, 250)

@@ -1,6 +1,9 @@
 import unittest
 
-from jobrunner.metrics import Metrics, format_metrics
+from jobrunner.hooks import HookManager
+from jobrunner.metrics import ErrorCounter, Metrics, format_metrics
+from jobrunner.result import JobResult
+from jobrunner.status import Status
 
 
 class MetricsTests(unittest.TestCase):
@@ -34,3 +37,16 @@ class MetricsTests(unittest.TestCase):
         a.merge(b)
         self.assertEqual(a.counter("x"), 5)
         self.assertEqual(a.timer("t").count, 1)
+
+    def test_error_counter(self) -> None:
+        m, hooks = Metrics(), HookManager()
+        counter = ErrorCounter(m)
+        counter.install(hooks)
+        hooks.fire("job_retry", run_id="r", job=None, attempt=1, delay=1.0, error="TimeoutError: slow")
+        failed = JobResult("a", Status.FAILED, 2, 0.0, 1.0, None, "TimeoutError: slow")
+        hooks.fire("job_failure", run_id="r", job=None, result=failed)
+        hooks.fire("job_failure", run_id="r", job=None, result=JobResult("b", Status.FAILED, 1, 0.0, 1.0, None, "ValueError"))
+        self.assertEqual(m.snapshot()["counters"], {"errors.TimeoutError": 2, "errors.ValueError": 1})
+        counter.uninstall(hooks)
+        hooks.fire("job_retry", run_id="r", job=None, attempt=1, delay=1.0, error="KeyError: x")
+        self.assertEqual(m.counter("errors.KeyError"), 0)

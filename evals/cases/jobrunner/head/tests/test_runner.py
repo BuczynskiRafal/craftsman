@@ -99,6 +99,14 @@ class RunnerTests(TempDirCase):
         outcome = self.runner().run(["test"], with_deps=False)
         self.assertIs(outcome.results[0].status, Status.SKIPPED)
 
+    def test_error_counts_in_the_record(self) -> None:
+        self.fail_build = True
+        outcome = self.runner().run()
+        self.assertEqual(outcome.metrics["counters"]["errors.RuntimeError"], 1)
+        hooks = HookManager()
+        self.runner(hooks).run()
+        self.assertEqual(hooks.handlers("job_failure"), [])
+
     def test_locked(self) -> None:
         with RunLock(self.config.lock_path, self.clock):
             with self.assertRaises(LockedError):

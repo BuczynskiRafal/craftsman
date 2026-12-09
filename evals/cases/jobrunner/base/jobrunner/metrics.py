@@ -2,7 +2,8 @@
 
 Counter names used by the executor: ``jobs.started``, ``jobs.succeeded``, ``jobs.failed``,
 ``jobs.skipped``, ``jobs.cancelled`` and ``job.retries``. Timer ``job.duration`` holds the
-duration of every attempt, in seconds.
+duration of every attempt, in seconds. :class:`ErrorCounter`, which the runner installs for every
+run, adds ``errors.<type>``: how many failed attempts ended with each exception type.
 
 A :class:`Metrics` object does no locking of its own. It belongs to the executor of one run, and
 code that shares one between threads must hold a lock around every call.
@@ -65,6 +66,31 @@ class Metrics:
             self.incr(name, value)
         for name, values in other._timers.items():
             self._timers.setdefault(name, []).extend(values)
+
+
+class ErrorCounter:
+    """A hook handler that counts failed attempts by exception type (``errors.TimeoutError``).
+
+    Retries and final failures both count, so a job that failed twice before it succeeded adds 2.
+    """
+
+    EVENTS = ("job_retry", "job_failure")
+
+    def __init__(self, metrics: Metrics) -> None:
+        self.metrics = metrics
+
+    def install(self, hooks: Any) -> None:
+        for event in self.EVENTS:
+            hooks.register(event, self)
+
+    def uninstall(self, hooks: Any) -> None:
+        for event in self.EVENTS:
+            hooks.unregister(event, self)
+
+    def __call__(self, event: str, **payload: Any) -> None:
+        error = payload["error"] if event == "job_retry" else payload["result"].error
+        kind = (error or "unknown").split(":", 1)[0].strip() or "unknown"
+        self.metrics.incr(f"errors.{kind}")
 
 
 def format_metrics(snapshot: dict[str, Any]) -> str:
