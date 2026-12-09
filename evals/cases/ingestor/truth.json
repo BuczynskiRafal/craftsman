@@ -1,0 +1,214 @@
+{
+  "size": "xl",
+  "defects": [
+    {
+      "id": "ig-1",
+      "kind": "exhausted-iterator",
+      "summary": "validate_stream keeps the old two-pass unique check: duplicate_unique_values(records, schema) iterates the input once to collect duplicate values and the for loop iterates it again. In the pipeline the input is a generator (the read stage), so with any schema field marked unique the first pass consumes every record and the loop sees none: a run over a valid file with a unique id writes an empty output with 0 rejects and exit 0. The same happens in `ingestor validate`, which now passes the read_records generator to validate_records. The shipped tests call validate_stream/validate_records with lists only.",
+      "locations": [
+        {
+          "file": "ingestor/validate.py",
+          "start": 129,
+          "end": 130,
+          "anchor": "duplicates = duplicate_unique_values(records, schema) if schema.unique_fields() else {}"
+        }
+      ]
+    },
+    {
+      "id": "ig-2",
+      "kind": "exhausted-iterator",
+      "summary": "The run-report sample was converted from records[:n] to take(records, n), which pulls the first n records off the stream; the same stream is then given to write_records, so with report.sample = N the first N output records appear in the report but are never written (records_out is N lower). streams.peek, which re-chains the head, is the helper for this. test_report_file_and_sample checks only the sample, not the output.",
+      "locations": [
+        {
+          "file": "ingestor/pipeline.py",
+          "start": 178,
+          "end": 179,
+          "anchor": "take(records, config.report.sample)"
+        }
+      ]
+    },
+    {
+      "id": "ig-3",
+      "kind": "ordering-assumption",
+      "summary": "deduplicate() now defaults to keep=\"first\" (was \"last\"). The unchanged merge.apply_delta concatenates snapshot + delta and calls deduplicate(combined, keys) relying on the later (delta) record winning, as its docstring and the CONTRIBUTING 'Order' rule (a later record is newer than an earlier one with the same key) state. Now the snapshot record wins: delta updates and tombstones for existing keys are silently ignored, so `ingestor merge` writes the old snapshot back (e.g. price 10 stays 10 after a delta setting 12; a deleted key stays).",
+      "locations": [
+        {
+          "file": "ingestor/dedup.py",
+          "start": 74,
+          "end": 74,
+          "anchor": "keep: str = \"first\") -> Iterator[dict]:"
+        },
+        {
+          "file": "ingestor/merge.py",
+          "start": 41,
+          "end": 43,
+          "anchor": "merged = deduplicate(combined, keys)"
+        }
+      ]
+    },
+    {
+      "id": "ig-4",
+      "kind": "contract-break",
+      "summary": "read_records() now returns a generator instead of a list. The unchanged profile.profile_file slices the result when a sample is requested (records = records[:sample]), so `ingestor profile FILE --sample N` (and profile_file(path, sample=N)) crashes with TypeError: 'generator' object is not subscriptable, which the CLI does not catch. The profile tests never pass sample.",
+      "locations": [
+        {
+          "file": "ingestor/readers/__init__.py",
+          "start": 39,
+          "end": 44,
+          "anchor": "return _closing(RecordSource(path, fmt, options))"
+        },
+        {
+          "file": "ingestor/profile.py",
+          "start": 108,
+          "end": 110,
+          "anchor": "records = records[:sample]"
+        }
+      ]
+    },
+    {
+      "id": "ig-5",
+      "kind": "stale-cache",
+      "summary": "Enricher._maybe_refresh calls self.table.reload_if_changed() directly instead of going through Enricher.reload(), which also clears the payload LRU cache. After the lookup file changes mid-run, every key that was already looked up (including keys cached as missing) keeps getting the old payload until it is evicted: a customer upgraded from gold to platinum is still enriched as gold although stats.reloads says the table was reloaded. The refresh test only looks up a key that was not cached before.",
+      "locations": [
+        {
+          "file": "ingestor/enrich.py",
+          "start": 123,
+          "end": 124,
+          "anchor": "if self.table.reload_if_changed():"
+        }
+      ]
+    },
+    {
+      "id": "ig-6",
+      "kind": "swallowed-error",
+      "summary": "PipelineStats._counted catches IngestError, records it in the stage stats and ends the stream without re-raising. Any ReaderError/ValidationError/TransformError/LookupMissError raised mid-stream (e.g. a malformed JSON line with on_error=fail) now just truncates the run: the output is written with the records before the error, the checkpoint is cleared and run_pipeline returns normally with exit 0. The unchanged jobs.run_job treats a normal return as success and moves the input file into the archive, so a failed half-processed input is archived and never retried.",
+      "locations": [
+        {
+          "file": "ingestor/stats.py",
+          "start": 59,
+          "end": 62,
+          "anchor": "except IngestError as exc:"
+        },
+        {
+          "file": "ingestor/jobs.py",
+          "start": 92,
+          "end": 94,
+          "anchor": "archive_input(config.input.path, archive_dir)"
+        }
+      ]
+    },
+    {
+      "id": "ig-7",
+      "kind": "empty-as-missing",
+      "summary": "In the apply()->process() conversion FillDefaultTransform now selects fields with `not rec.get_path(record, name)` instead of rec.is_missing(...), so real values 0, 0.0, \"\" and False are overwritten by the default (qty 0 becomes 1, discount 0 becomes the default). The project convention and the module docstring say only absent/None is missing; the existing test only uses None and absent fields.",
+      "locations": [
+        {
+          "file": "ingestor/transforms/fill.py",
+          "start": 26,
+          "end": 28,
+          "anchor": "if not rec.get_path(record, name)]"
+        }
+      ]
+    },
+    {
+      "id": "ig-8",
+      "kind": "inconsistent-sibling",
+      "summary": "The checkpoint stores offset=source.lineno, the physical line number of the last line read (header and blank lines included, multi-line CSV cells count several), while checkpoint.py defines offset as the number of input records processed and RecordSource.skip(offset) skips that many records on resume. For CSV input the header alone makes the offset one too high, so every resume drops one record (10-row file, checkpoint after 8 rows saves offset 9, resume writes only row 10; row 9 is lost); blank lines or quoted newlines lose more.",
+      "locations": [
+        {
+          "file": "ingestor/pipeline.py",
+          "start": 185,
+          "end": 188,
+          "anchor": "offset=source.lineno,"
+        },
+        {
+          "file": "ingestor/readers/source.py",
+          "start": 41,
+          "end": 43,
+          "anchor": "return drain(itertools.islice(iter(self), count))"
+        },
+        {
+          "file": "ingestor/checkpoint.py",
+          "start": 5,
+          "end": 6,
+          "anchor": "``offset`` is the number of input records"
+        }
+      ]
+    },
+    {
+      "id": "ig-9",
+      "kind": "weak-test",
+      "summary": "test_interrupted_run_can_be_resumed crashes a CSV run after the second checkpoint and resumes, but only asserts the first 8 ids, the last id and that ids are unique; it never checks that all 10 records are present, so it passes while record 9 is lost (ig-8). test_checkpoint_is_saved_while_running checks only `written`, never the offset.",
+      "locations": [
+        {
+          "file": "tests/test_pipeline.py",
+          "start": 172,
+          "end": 176,
+          "anchor": "self.assertEqual(len(ids), len(set(ids)))"
+        }
+      ]
+    }
+  ],
+  "decoys": [
+    {
+      "id": "ig-d1",
+      "summary": "write_csv reads the first record to build the header with streams.peek, which returns an iterator that chains the peeked record back in front, so no record is lost (unlike take).",
+      "locations": [
+        {
+          "file": "ingestor/writers/csv_writer.py",
+          "start": 66,
+          "end": 67,
+          "anchor": "first, records = peek(records)"
+        }
+      ]
+    },
+    {
+      "id": "ig-d2",
+      "summary": "keep=\"last\" buffers one record per key: deciding the last occurrence needs the whole input, as the module docstring and docs state, and the config refuses it together with checkpoints. Re-assigning an existing dict key keeps its original position, so the output stays in order of first appearance as before.",
+      "locations": [
+        {
+          "file": "ingestor/dedup.py",
+          "start": 64,
+          "end": 68,
+          "anchor": "chosen: dict = {}"
+        }
+      ]
+    },
+    {
+      "id": "ig-d3",
+      "summary": "The 'write'/'append' modes write the output in place instead of through atomic_writer. This is required and documented (writers/base.py docstring, CONTRIBUTING, docs/configuration.md): a checkpoint must refer to data that is on disk under its real name, and atomic mode is still the default for runs without a checkpoint. What a stopped run wrote after its last checkpoint (or a half-written last line) is not duplicated: the checkpoint stores output_bytes/rejects_bytes and the resume cuts both files back with restore_size before appending.",
+      "locations": [
+        {
+          "file": "ingestor/writers/base.py",
+          "start": 85,
+          "end": 86,
+          "anchor": "open(path, \"a\" if mode == \"append\" else \"w\""
+        }
+      ]
+    },
+    {
+      "id": "ig-d4",
+      "summary": "With --resume and no checkpoint file the run starts from the beginning: load_checkpoint returns None, the pipeline then uses mode 'write' (truncating any stale output) and offset 0. This is the documented behaviour, and a checkpoint for another input is refused by check_matches.",
+      "locations": [
+        {
+          "file": "ingestor/pipeline.py",
+          "start": 134,
+          "end": 137,
+          "anchor": "return checkpoint"
+        }
+      ]
+    },
+    {
+      "id": "ig-d5",
+      "summary": "LookupTable.load takes the file stamp before reading the file. If the file changes during the read, the stored stamp is the older one, so the next changed() check reloads again; taking it after the read could miss that change.",
+      "locations": [
+        {
+          "file": "ingestor/lookup.py",
+          "start": 50,
+          "end": 51,
+          "anchor": "stamp = self._file_stamp()"
+        }
+      ]
+    }
+  ]
+}

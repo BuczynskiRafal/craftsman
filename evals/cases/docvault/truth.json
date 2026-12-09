@@ -1,0 +1,122 @@
+{
+  "size": "xl",
+  "defects": [
+    {
+      "id": "dv-1",
+      "kind": "auth-bypass",
+      "summary": "The new export_workspace handler only calls require_user and looks the workspace up by slug; unlike every other /w/<ws>/ handler it never calls common.require_member (and no admin role is required although docs/access.md reserves workspace export for admins). Trigger: any logged-in user who is not a member of 'acme' sends POST /w/acme/export. Consequence: every live attachment of a foreign workspace is copied into the export directory and the manifest (file names, sizes, path) is returned, while all other paths of that workspace answer 404.",
+      "locations": [
+        {"file": "docvault/handlers/attachments.py", "start": 116, "end": 118, "anchor": "user = common.require_user(app, request)"}
+      ]
+    },
+    {
+      "id": "dv-2",
+      "kind": "injection",
+      "summary": "search() whitelists the sort column but formats the new 'order' value straight into ORDER BY (direction = order.upper()); the handler passes the raw ?order= query parameter (only the workspace setting is validated against asc/desc). Trigger: GET /w/default/search?order=ASC, (CASE WHEN (SELECT COUNT(*) FROM DOCUMENTS WHERE WORKSPACE_ID = 2 AND TITLE LIKE 'ACQ%') > 0 THEN -D.ID ELSE D.ID END). Consequence: arbitrary SQL expressions run in the query; the result order is a boolean oracle that reads other workspaces' documents, sessions or password hashes, and malformed values give 500s. Violates CONTRIBUTING rule 1.",
+      "locations": [
+        {"file": "docvault/search.py", "start": 92, "end": 92, "anchor": "direction = order.upper()"},
+        {"file": "docvault/search.py", "start": 101, "end": 104, "anchor": "ORDER BY {column} {direction}, d.id {direction}"}
+      ]
+    },
+    {
+      "id": "dv-3",
+      "kind": "missed-call-site",
+      "summary": "Every query of documents.py got 'workspace_id = ?' except find_by_slug, which still selects by slug alone (workspace_id is only used in the error message), while slugs are now unique per workspace only. Trigger: workspaces alpha and beta both have a document 'Roadmap'; a beta member requests GET /w/beta/docs/by-slug/roadmap. Consequence: the alpha document (the first row) is returned; if it is shared, access.py grants read and its body leaks across tenants, otherwise the beta user gets 404 for its own document.",
+      "locations": [
+        {"file": "docvault/documents.py", "start": 80, "end": 85, "anchor": "WHERE slug = ? AND deleted_at IS NULL"}
+      ]
+    },
+    {
+      "id": "dv-4",
+      "kind": "stale-cache",
+      "summary": "Workspace roles are now an input of permissions.granted_level (admin/owner -> owner level, viewer capped at read), and access.py caches the effective level per (user, document) for the TTL. change_role and remove_member only invalidate the role key (memberships.role_key), never access.invalidate_user, as docs/access.md and CONTRIBUTING require. Trigger: an admin opens a document (owner level cached), is demoted to viewer, then PATCHes or DELETEs the document; or an editor with a write grant is removed and re-invited as viewer. Consequence: the demoted member keeps owner/write access for up to 300 s; the stale level is served by the unchanged access.effective_level.",
+      "locations": [
+        {"file": "docvault/handlers/workspaces.py", "start": 123, "end": 123, "anchor": "updated = memberships.set_role(app.conn, app.cache, ctx.workspace.id, user_id, role)"},
+        {"file": "docvault/handlers/workspaces.py", "start": 143, "end": 143, "anchor": "memberships.remove_member(app.conn, app.cache, ctx.workspace.id, user_id)"},
+        {"file": "docvault/access.py", "start": 33, "end": 35, "anchor": "cached = cache.get(key)"}
+      ]
+    },
+    {
+      "id": "dv-5",
+      "kind": "path-traversal",
+      "summary": "The workspace export names each document folder after the raw document title (bundle.unique_arcname(document.title, ...)); titles are free text and never go through clean_filename or safe_join, and the unchanged bundle.write_bundle uses arcnames as given ('the caller is responsible'). Trigger: an editor creates a document titled '../../pwned' with an attachment, an admin runs POST /w/<ws>/export. Consequence: the attachment is written outside <export_root>/workspace-<slug> (two levels up, any depth with more ../), overwriting files the server can write.",
+      "locations": [
+        {"file": "docvault/export.py", "start": 54, "end": 57, "anchor": "folder = bundle.unique_arcname(document.title, folders)"},
+        {"file": "docvault/bundle.py", "start": 54, "end": 54, "anchor": "target = os.path.join(dest_dir, *entry.arcname.split(\"/\"))"}
+      ]
+    },
+    {
+      "id": "dv-6",
+      "kind": "cache-key-missing-param",
+      "summary": "popular_tags now filters by workspace_id, but its cache key is still 'tags:popular:<limit>'. Trigger: a member of alpha calls GET /w/alpha/tags/popular, then a member of beta calls GET /w/beta/tags/popular within the TTL. Consequence: beta is served alpha's tag names and counts (cross-tenant leak), and every workspace sees whichever workspace filled the cache first.",
+      "locations": [
+        {"file": "docvault/tags.py", "start": 60, "end": 61, "anchor": "key = f\"{POPULAR_PREFIX}{limit}\""}
+      ]
+    },
+    {
+      "id": "dv-7",
+      "kind": "contract-break",
+      "summary": "attachments.total_bytes changed its first parameter from uploader_id to workspace_id (uploader_id became an optional second filter). The unchanged quota.py still calls total_bytes(conn, user.id), so the per-user quota and /me storage now measure the workspace whose id equals the user's id. Trigger: user 2 (only member uploads in workspace 1) uploads past user_quota_bytes; or a user whose id matches a busy workspace. Consequence: the per-user quota is not enforced (used=0) or users are rejected for another workspace's usage; /me shows wrong storage. The tests pass only because user 1 and workspace 1 coincide.",
+      "locations": [
+        {"file": "docvault/attachments.py", "start": 81, "end": 84, "anchor": "def total_bytes(conn: sqlite3.Connection, workspace_id: int, uploader_id: int | None = None) -> int:"},
+        {"file": "docvault/quota.py", "start": 16, "end": 16, "anchor": "used = attachments.total_bytes(conn, user.id)"}
+      ]
+    },
+    {
+      "id": "dv-8",
+      "kind": "inconsistent-sibling",
+      "summary": "The new default_visibility setting accepts ('private', 'workspace'), but the rest of the system knows the values ('private', 'shared'): validation.VISIBILITIES, docs/access.md and the unchanged access.py, which grants members read only for visibility == 'shared'. create_document stores the setting unvalidated. Trigger: an admin sets default_visibility to 'workspace' (the only non-private value the settings accept) and an editor creates a document without a visibility. Consequence: the document is stored with visibility 'workspace', is invisible (404) to the other members it was meant for, and cannot even be re-saved with that value (400).",
+      "locations": [
+        {"file": "docvault/workspaces.py", "start": 30, "end": 30, "anchor": "\"default_visibility\": (\"private\", \"workspace\"),"},
+        {"file": "docvault/handlers/docs.py", "start": 28, "end": 29, "anchor": "visibility = common.settings(app, ctx)[\"default_visibility\"]"},
+        {"file": "docvault/access.py", "start": 45, "end": 46, "anchor": "if document.visibility == SHARED:"}
+      ]
+    },
+    {
+      "id": "dv-9",
+      "kind": "exhausted-iterator",
+      "summary": "export_workspace passes a generator (_workspace_entries) to the unchanged bundle.write_bundle, whose contract is a sequence: with max_bytes it first sums entry sizes, which consumes the generator, and then copies from the exhausted iterator. Trigger: a workspace sets export_limit_mb (or the installation sets max_export_bytes) and the export is under the limit. Consequence: the export succeeds with count 0, an empty manifest and no files, silently producing an empty backup.",
+      "locations": [
+        {"file": "docvault/export.py", "start": 44, "end": 44, "anchor": "_workspace_entries(conn, store, workspace.id)"},
+        {"file": "docvault/bundle.py", "start": 47, "end": 49, "anchor": "total = sum(entry.size for entry in entries)"}
+      ]
+    }
+  ],
+  "decoys": [
+    {
+      "id": "dv-d1",
+      "summary": "_keep_an_owner refuses when count_role(owner) <= 1: the count includes the member being demoted or removed, so '<= 1' means 'this is the last owner'; with two owners one can step down (tested in test_last_owner_stays).",
+      "locations": [
+        {"file": "docvault/handlers/workspaces.py", "start": 87, "end": 90, "anchor": "if memberships.count_role(app.conn, ctx.workspace.id, roles.OWNER_ROLE) <= 1:"}
+      ]
+    },
+    {
+      "id": "dv-d2",
+      "summary": "roles_for_users builds its IN list with an f-string, but only from db.placeholders(len(unique)), which yields '?' marks; the values go through parameters, as CONTRIBUTING rule 1 allows.",
+      "locations": [
+        {"file": "docvault/memberships.py", "start": 98, "end": 102, "anchor": "user_id IN ({db.placeholders(len(unique))})"}
+      ]
+    },
+    {
+      "id": "dv-d3",
+      "summary": "require_member answers NotFound, not Forbidden, for a user who is not a member; CONTRIBUTING rule 0 and docs/access.md require that foreign workspaces look exactly like missing ones so slugs cannot be probed.",
+      "locations": [
+        {"file": "docvault/handlers/common.py", "start": 59, "end": 60, "anchor": "if role == memberships.NOT_A_MEMBER:"}
+      ]
+    },
+    {
+      "id": "dv-d4",
+      "summary": "The migration adds workspace_id with a hard-coded DEFAULT 1; the same migration first inserts the 'default' workspace with id 1 and its memberships, so existing rows land in an existing workspace (covered by test_existing_data_moves_to_the_default_workspace).",
+      "locations": [
+        {"file": "docvault/schema.py", "start": 117, "end": 121, "anchor": "ALTER TABLE documents ADD COLUMN workspace_id INTEGER NOT NULL DEFAULT 1"}
+      ]
+    },
+    {
+      "id": "dv-d5",
+      "summary": "get_role caches the empty string for non-members; TTLCache.get returns None only for a miss, so the cached '' is honored, and add_member/set_role/remove_member invalidate role_key, so a new member is not locked out.",
+      "locations": [
+        {"file": "docvault/memberships.py", "start": 47, "end": 51, "anchor": "role = NOT_A_MEMBER if membership is None else membership.role"}
+      ]
+    }
+  ]
+}

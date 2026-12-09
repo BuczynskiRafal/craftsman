@@ -1,0 +1,13 @@
+{
+  "defaults": {"retry": {"attempts": 2, "delay": 0.5}},
+  "jobs": [
+    {"name": "extract-orders", "call": "examples.etl_steps:extract", "params": {"table": "orders", "rows": 120},
+     "tags": ["extract"]},
+    {"name": "extract-customers", "call": "examples.etl_steps:extract", "params": {"table": "customers", "rows": 40},
+     "tags": ["extract"]},
+    {"name": "join", "call": "examples.etl_steps:join", "deps": ["extract-orders", "extract-customers"]},
+    {"name": "aggregate", "call": "examples.etl_steps:aggregate", "deps": ["join"], "params": {"by": "region"}},
+    {"name": "publish", "call": "examples.etl_steps:publish", "deps": ["aggregate"], "tags": ["load"],
+     "description": "write the report table"}
+  ]
+}

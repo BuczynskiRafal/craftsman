@@ -1,0 +1,257 @@
+{
+  "size": "xl",
+  "defects": [
+    {
+      "id": "sc-1",
+      "kind": "missed-call-site",
+      "summary": "The rename changed the order.placed payload key from user_id to account_id (checkout.py), but the unchanged reports.py still reads event.data.get(\"user_id\", UNKNOWN_CUSTOMER). Trigger: place any order after the upgrade and run 'shopcart report sales' or reports.top_customers. Consequence: every new order is attributed to '(unknown)', per-customer revenue silently stops growing and top_customers returns nothing for new sales. Unchanged caller: shopcart/reports.py sales_by_customer.",
+      "locations": [
+        {
+          "file": "shopcart/reports.py",
+          "start": 46,
+          "end": 46,
+          "anchor": "event.data.get(\"user_id\", UNKNOWN_CUSTOMER)"
+        },
+        {
+          "file": "shopcart/services/checkout.py",
+          "start": 96,
+          "end": 98,
+          "anchor": "account_id=order.account_id,"
+        }
+      ]
+    },
+    {
+      "id": "sc-2",
+      "kind": "aliasing",
+      "summary": "Cart.from_dict merges the record into the module-level _DEFAULTS dict, so every cart saved before 1.7 without a coupon (no discount_codes key) gets the same list object as discount_codes; Cart.add_code appends to it. Trigger: two 1.6 carts in the store, customer A applies SPRING10 to his cart, then customer B's cart is loaded. Consequence: B's cart (and every later legacy cart in the process) carries A's code and B is charged the discounted price at checkout without ever entering a code; codes leak between accounts.",
+      "locations": [
+        {
+          "file": "shopcart/cart.py",
+          "start": 140,
+          "end": 143,
+          "anchor": "codes = row[\"discount_codes\"]"
+        },
+        {
+          "file": "shopcart/cart.py",
+          "start": 22,
+          "end": 24,
+          "anchor": "\"discount_codes\": [],"
+        }
+      ]
+    },
+    {
+      "id": "sc-3",
+      "kind": "cache-key-missing-param",
+      "summary": "list_products now adds a per-account sale price (engine.sale_price uses session.account_id: account-targeted rules and per-account usage limits via why_not) but the listing cache key is still make_key(\"products\", tier, category) without the account. Trigger: a percent rule restricted to accounts=[alice]; alice lists products, then carol (same tier) lists them within the TTL. Consequence: carol is shown alice's VIP sale price (and vice versa an account sees no sale it is entitled to); listing, get_product and the cart disagree.",
+      "locations": [
+        {
+          "file": "shopcart/api.py",
+          "start": 46,
+          "end": 46,
+          "anchor": "key = make_key(\"products\", session.tier, category)"
+        },
+        {
+          "file": "shopcart/api.py",
+          "start": 53,
+          "end": 53,
+          "anchor": "sale = self.shop.engine.sale_price(product, row[\"price_cents\"], session.account_id, now)"
+        }
+      ]
+    },
+    {
+      "id": "sc-4",
+      "kind": "auth-bypass",
+      "summary": "apply_discount_code takes on_behalf_of from the caller and compares the cart owner with it instead of using auth.acting_account (which allows on_behalf_of for staff only) or _owned_cart. Trigger: customer bob calls apply_discount_code(bob_session, alice_cart_id, code, on_behalf_of=\"alice\") (CLI: 'cart discount CART CODE --account bob --as alice'). Consequence: bob changes alice's cart and receives alice's cart contents and quote in the response; every other cart endpoint raises Forbidden for this.",
+      "locations": [
+        {
+          "file": "shopcart/api.py",
+          "start": 139,
+          "end": 142,
+          "anchor": "account_id = on_behalf_of or session.account_id"
+        }
+      ]
+    },
+    {
+      "id": "sc-5",
+      "kind": "empty-as-missing",
+      "summary": "rule_from_dict turns per_account_limit into None with 'if limit else None', so a limit of 0, which docs/discounts.md defines as 'nobody may use the rule any more', becomes 'no limit'. Trigger: set \"per_account_limit\": 0 on a code in discounts.json to retire it. Consequence: the retired code is accepted by check_code and discounts every order without limit.",
+      "locations": [
+        {
+          "file": "shopcart/discounts/rules.py",
+          "start": 135,
+          "end": 135,
+          "anchor": "per_account_limit=require_count(limit, \"per_account_limit\") if limit else None,"
+        }
+      ]
+    },
+    {
+      "id": "sc-6",
+      "kind": "incomplete-propagation",
+      "summary": "Reductions of new orders are stored in Order.discount_cents (coupon_cents stays 0 and is only kept for 1.6 orders; Order.reduction_cents sums both), but the unchanged loyalty.points_for_order still computes points from subtotal_cents - coupon_cents. Trigger: an order of 34.00 with a 50% discount code. Consequence: the customer earns 34 points instead of 17; every discounted order over-awards loyalty points and levels. Unchanged caller: shopcart/loyalty.py.",
+      "locations": [
+        {
+          "file": "shopcart/loyalty.py",
+          "start": 19,
+          "end": 19,
+          "anchor": "paid_for_goods = order.subtotal_cents - order.coupon_cents"
+        },
+        {
+          "file": "shopcart/order.py",
+          "start": 80,
+          "end": 83,
+          "anchor": "return self.discount_cents + self.coupon_cents"
+        },
+        {
+          "file": "shopcart/services/checkout.py",
+          "start": 81,
+          "end": 81,
+          "anchor": "discount_cents=quote.discount_cents"
+        }
+      ]
+    },
+    {
+      "id": "sc-7",
+      "kind": "qualifier-not-implemented",
+      "summary": "docs/discounts.md says cancelling an order gives its discount uses back; UsageLedger.release(order_id) exists and is tested, but OrderService.cancel (and api.cancel_order) never call it, and OrderService has no access to the ledger. Trigger: an automatic first-order rule {\"id\": \"firstorder\", \"kind\": \"percent\", \"percent\": \"10\", \"per_account_limit\": 1}; the account places an order (10% off), cancels it, and fills a new cart. Consequence: the cancelled order still counts in the ledger, so the account never gets the first-order discount again (the new cart is quoted with no discount and the listing shows no sale). For coded rules the stale entry also stays in the ledger (recorded under the code, see sc-9) and would block the code once sc-9 is fixed.",
+      "locations": [
+        {
+          "file": "shopcart/services/orders.py",
+          "start": 40,
+          "end": 47,
+          "anchor": "self.inventory.restock({line.sku: line.quantity for line in order.lines})"
+        },
+        {
+          "file": "shopcart/api.py",
+          "start": 210,
+          "end": 211,
+          "anchor": "order = self.shop.orders.cancel(order_id, reason)"
+        }
+      ]
+    },
+    {
+      "id": "sc-8",
+      "kind": "contract-break",
+      "summary": "Catalog.get now returns None for an unknown sku instead of raising NotFound. The changed callers were updated, but the unchanged wishlist.wishlist_view still relies on 'except NotFound' to show a dropped product as unavailable. Trigger: an account's wishlist contains a sku that is no longer in catalog.json; api.get_wishlist / add_to_wishlist. Consequence: AttributeError ('NoneType' object has no attribute 'sku') instead of an 'unavailable' row; the whole wishlist page fails. Unchanged caller: shopcart/wishlist.py.",
+      "locations": [
+        {
+          "file": "shopcart/wishlist.py",
+          "start": 17,
+          "end": 20,
+          "anchor": "except NotFound:"
+        },
+        {
+          "file": "shopcart/catalog.py",
+          "start": 72,
+          "end": 78,
+          "anchor": "return self._products.get(require_sku(sku))"
+        }
+      ]
+    },
+    {
+      "id": "sc-9",
+      "kind": "inconsistent-sibling",
+      "summary": "The engine checks per_account_limit with usage.count(account_id, rule.rule_id) (the ledger is keyed by rule id), but checkout records uses with applied.code or applied.rule_id, i.e. under the code (WELCOME15) for every coded rule. Trigger: a code with per_account_limit 1 (WELCOME15 / rule 'welcome') used by the same account in several orders. Consequence: count() never sees the recorded uses, so per-account limits are never enforced for coded rules; a one-per-customer code discounts every order.",
+      "locations": [
+        {
+          "file": "shopcart/services/checkout.py",
+          "start": 109,
+          "end": 109,
+          "anchor": "self.usage.record(order.account_id, applied.code or applied.rule_id, order.order_id)"
+        },
+        {
+          "file": "shopcart/discounts/engine.py",
+          "start": 93,
+          "end": 93,
+          "anchor": "self.usage.count(account_id, rule.rule_id)"
+        }
+      ]
+    },
+    {
+      "id": "sc-10",
+      "kind": "stale-cache",
+      "summary": "Checkout now records uses of rules with a per_account_limit, which changes the sale price engine.sale_price computes for the account, but api.checkout clears only account_cache, not listing_cache. Trigger: an automatic rule {\"id\": \"first\", \"kind\": \"percent\", \"percent\": \"10\", \"per_account_limit\": 1}; alice lists products, checks out a cart, lists products again within the TTL. Consequence: the listing keeps showing the used-up sale price while get_product and the cart no longer apply it; the customer sees a price she will not get.",
+      "locations": [
+        {
+          "file": "shopcart/api.py",
+          "start": 186,
+          "end": 187,
+          "anchor": "self.shop.account_cache.scope(cart.account_id).clear()"
+        }
+      ]
+    }
+  ],
+  "decoys": [
+    {
+      "id": "sc-d1",
+      "summary": "Buy-X-get-Y gives quantity // (buy + get) * get free items per line: of every buy+get items, get are free, exactly as docs/discounts.md defines (buy 2 get 1: 7 items, 2 free); it is not an off-by-one.",
+      "locations": [
+        {
+          "file": "shopcart/discounts/engine.py",
+          "start": 150,
+          "end": 150,
+          "anchor": "free_items = line.quantity // (rule.buy + rule.get) * rule.get"
+        }
+      ]
+    },
+    {
+      "id": "sc-d2",
+      "summary": "A fixed rule is capped at what is left of the matching lines (min(amount, sum(pool))) and split with money.allocate, whose parts always sum to the total; no line can go negative and no cent is lost.",
+      "locations": [
+        {
+          "file": "shopcart/discounts/engine.py",
+          "start": 156,
+          "end": 156,
+          "anchor": "return allocate(min(rule.amount_cents, sum(pool)), pool)"
+        }
+      ]
+    },
+    {
+      "id": "sc-d3",
+      "summary": "_upgrade pops user_id from the row it is given, but every caller passes a dict freshly parsed by _read for this call, so nothing shared or cached is mutated; the file is rewritten in the new format only when the record is saved again, as the module docstring says.",
+      "locations": [
+        {
+          "file": "shopcart/storage/jsonfile.py",
+          "start": 33,
+          "end": 34,
+          "anchor": "row[\"account_id\"] = row.pop(\"user_id\")"
+        }
+      ]
+    },
+    {
+      "id": "sc-d4",
+      "summary": "--user is kept as a second option string of --account on purpose: the PR and the CLI docstring promise that existing scripts using --user keep working; both map to dest 'account'.",
+      "locations": [
+        {
+          "file": "shopcart/cli.py",
+          "start": 43,
+          "end": 43,
+          "anchor": "\"--account\", \"--user\", dest=\"account\""
+        }
+      ]
+    },
+    {
+      "id": "sc-d5",
+      "summary": "apply_code only saves and logs when Cart.add_code returns True; add_code returns False only when the cart already carries the code, in which case nothing changed (no version bump), so skipping the save loses nothing.",
+      "locations": [
+        {
+          "file": "shopcart/services/carts.py",
+          "start": 92,
+          "end": 92,
+          "anchor": "if cart.add_code(rule.code, self._now()):"
+        }
+      ]
+    },
+    {
+      "id": "sc-d6",
+      "summary": "The listing sale price is a unit price (percent_of on the unit price), while the cart rounds a percentage per line (TEA-01 at 5%: listing 6.17, three in the cart 18.52, not 18.51). docs/discounts.md step 3 defines per-line half-up rounding for the cart and sale_price documents that it is the unit price shown in listings; this is intended, not an inconsistency.",
+      "locations": [
+        {
+          "file": "shopcart/discounts/engine.py",
+          "start": 171,
+          "end": 171,
+          "anchor": "price -= percent_of(price, rule.percent)"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,72 @@
+import unittest
+
+from metricsd.errors import QueryError
+from metricsd.query.engine import QueryEngine
+from tests.helpers import T0, key, make_store
+
+CPU_A = key("cpu", host="a")
+CPU_B = key("cpu", host="b")
+REQS = key("requests_total", host="a")
+
+
+class EngineTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.store = make_store(
+            {
+                CPU_A: [(T0 + i * 60, v) for i, v in enumerate([0.2, 0.4, 0.6, 0.8, 1.0])],
+                CPU_B: [(T0 + 30, 0.1)],
+                REQS: [(T0, 100.0), (T0 + 60, 160.0), (T0 + 120, 10.0), (T0 + 180, 70.0)],
+            }
+        )
+        self.engine = QueryEngine(self.store)
+
+    def test_instant_selector_takes_last_point_in_lookback(self) -> None:
+        results = self.engine.run("cpu", end=T0 + 150)
+        self.assertEqual([(r.key, r.value) for r in results], [(CPU_A, 0.6), (CPU_B, 0.1)])
+
+    def test_lookback_drops_stale_series(self) -> None:
+        results = self.engine.run("cpu", end=T0 + 400)
+        self.assertEqual([r.key for r in results], [CPU_A])
+
+    def test_matchers(self) -> None:
+        results = self.engine.run('cpu{host="b"}', end=T0 + 60)
+        self.assertEqual([r.key for r in results], [CPU_B])
+
+    def test_function_over_window(self) -> None:
+        results = self.engine.run("avg(cpu[3m])", end=T0 + 300)
+        self.assertAlmostEqual(results[0].value, 0.8)
+        self.assertEqual(results[0].points, 3)
+        self.assertEqual(results[0].ts, T0 + 240)
+
+    def test_window_is_half_open(self) -> None:
+        results = self.engine.run('count(cpu{host="a"}[2m])', end=T0 + 120)
+        self.assertEqual(results[0].value, 2.0)
+
+    def test_rate_handles_counter_reset(self) -> None:
+        results = self.engine.run("rate(requests_total[5m])", end=T0 + 200)
+        self.assertAlmostEqual(results[0].value, (60 + 10 + 60) / 180)
+
+    def test_quantile(self) -> None:
+        results = self.engine.run('quantile(0.5, cpu{host="a"}[10m])', end=T0 + 290)
+        self.assertAlmostEqual(results[0].value, 0.6)
+
+    def test_range_selector_needs_a_function(self) -> None:
+        with self.assertRaises(QueryError):
+            self.engine.run("cpu[5m]", end=T0)
+
+    def test_unknown_function_and_arity(self) -> None:
+        with self.assertRaises(QueryError):
+            self.engine.run("p99(cpu[5m])", end=T0)
+        with self.assertRaises(QueryError):
+            self.engine.run("quantile(cpu[5m])", end=T0)
+
+    def test_series_without_points_in_window_are_skipped(self) -> None:
+        self.assertEqual(self.engine.run("max(cpu[1m])", end=T0 + 10000), [])
+
+    def test_str(self) -> None:
+        result = self.engine.run('max(cpu{host="a"}[10m])', end=T0 + 600)[0]
+        self.assertEqual(str(result), 'cpu{host="a"} 1')
+
+
+if __name__ == "__main__":
+    unittest.main()

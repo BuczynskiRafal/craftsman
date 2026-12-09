@@ -1,0 +1,136 @@
+"""The Target model: everything deploykit needs to know about one deploy destination."""
+
+from dataclasses import dataclass, field
+
+from .errors import ConfigError
+from .paths import Layout, safe_join
+
+DEFAULT_KEEP = 5
+DEFAULT_LOCK_STALE_AFTER = 3600
+
+
+@dataclass(frozen=True)
+class HealthCheck:
+    """A command that must exit 0 once the new release is live.
+
+    It is tried ``retries`` + 1 times, ``interval`` seconds apart, each attempt limited to
+    ``timeout`` seconds.
+    """
+
+    command: tuple
+    retries: int = 2
+    interval: float = 2.0
+    timeout: float = 30.0
+
+    @classmethod
+    def from_dict(cls, data, where):
+        if isinstance(data, list):
+            data = {"command": data}
+        if not isinstance(data, dict):
+            raise ConfigError(f"{where}: healthcheck must be a list or an object")
+        command = data.get("command")
+        if not isinstance(command, list) or not command or not all(isinstance(p, str) for p in command):
+            raise ConfigError(f"{where}: healthcheck.command must be a non-empty list of strings")
+        retries = _int(data.get("retries", 2), f"{where}: healthcheck.retries", minimum=0)
+        interval = _number(data.get("interval", 2.0), f"{where}: healthcheck.interval")
+        timeout = _number(data.get("timeout", 30.0), f"{where}: healthcheck.timeout")
+        return cls(tuple(command), retries, interval, timeout)
+
+
+@dataclass(frozen=True)
+class Target:
+    name: str
+    root: str
+    source: str
+    build: tuple = ()
+    exclude: tuple = ()
+    keep_releases: int = DEFAULT_KEEP
+    shared: tuple = ()
+    healthcheck: HealthCheck = None
+    env: dict = field(default_factory=dict)
+    plugins: tuple = ()
+    lock_stale_after: int = DEFAULT_LOCK_STALE_AFTER
+
+    @property
+    def layout(self):
+        return Layout(self.root)
+
+    def describe(self):
+        lines = [
+            f"target {self.name}",
+            f"  root:     {self.root}",
+            f"  source:   {self.source}",
+            f"  keep:     {self.keep_releases}",
+        ]
+        if self.build:
+            lines.append(f"  build:    {' '.join(self.build)}")
+        if self.shared:
+            lines.append(f"  shared:   {', '.join(self.shared)}")
+        if self.healthcheck:
+            lines.append(f"  health:   {' '.join(self.healthcheck.command)}")
+        if self.plugins:
+            lines.append(f"  plugins:  {', '.join(self.plugins)}")
+        return "\n".join(lines)
+
+
+def _int(value, where, minimum=None):
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ConfigError(f"{where} must be an integer")
+    if minimum is not None and value < minimum:
+        raise ConfigError(f"{where} must be at least {minimum}")
+    return value
+
+
+def _number(value, where):
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
+        raise ConfigError(f"{where} must be a non-negative number")
+    return float(value)
+
+
+def _str_list(value, where):
+    if value is None:
+        return ()
+    if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+        raise ConfigError(f"{where} must be a list of strings")
+    return tuple(value)
+
+
+def _shared_names(value, where):
+    names = _str_list(value, where)
+    for name in names:
+        try:
+            inside = safe_join("/release", name)
+        except ValueError:
+            inside = None
+        if inside in (None, "/release"):
+            raise ConfigError(f"{where}: shared path {name!r} must be relative and stay inside the release")
+    return names
+
+
+def target_from_dict(name, data, resolve):
+    """Build a Target from its config section; ``resolve`` turns config paths into absolute ones."""
+    where = f"target {name!r}"
+    if not isinstance(data, dict):
+        raise ConfigError(f"{where} must be an object")
+    for key in ("root", "source"):
+        if not isinstance(data.get(key), str) or not data[key]:
+            raise ConfigError(f"{where}: '{key}' is required")
+    env = data.get("env", {})
+    if not isinstance(env, dict) or not all(isinstance(k, str) for k in env):
+        raise ConfigError(f"{where}: env must be an object")
+    health = data.get("healthcheck")
+    return Target(
+        name=name,
+        root=resolve(data["root"]),
+        source=resolve(data["source"]),
+        build=_str_list(data.get("build"), f"{where}: build"),
+        exclude=_str_list(data.get("exclude"), f"{where}: exclude"),
+        keep_releases=_int(data.get("keep_releases", DEFAULT_KEEP), f"{where}: keep_releases", minimum=1),
+        shared=_shared_names(data.get("shared"), f"{where}: shared"),
+        healthcheck=HealthCheck.from_dict(health, where) if health is not None else None,
+        env={k: str(v) for k, v in env.items()},
+        plugins=_str_list(data.get("plugins"), f"{where}: plugins"),
+        lock_stale_after=_int(
+            data.get("lock_stale_after", DEFAULT_LOCK_STALE_AFTER), f"{where}: lock_stale_after", minimum=60
+        ),
+    )

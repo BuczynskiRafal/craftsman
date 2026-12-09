@@ -1,0 +1,280 @@
+{
+  "size": "xl",
+  "defects": [
+    {
+      "id": "as-1",
+      "kind": "injection",
+      "summary": "order_clause now 'validates' the sort direction with DIRECTION.match(direction), but re.match only anchors at the start and the pattern has no end anchor, so any direction that merely begins with asc/desc passes and is then pasted into the ORDER BY. AdminService.search_sessions passes the admin console's sort parameter straight through (only the CLI restricts it with argparse choices). Trigger: a support user (sessions:read only) calls search_sessions(sort=\"created:asc, (SELECT CASE WHEN (SELECT password_hash FROM users WHERE username='root') LIKE 'pbkdf2$2%' THEN 1 ELSE abs(-9223372036854775808) END)\"). Consequence: arbitrary SQL in ORDER BY gives a boolean oracle over every table (password hashes, token hashes); sqlutil.order_by, the project's whitelist helper for user-chosen sorting, is not used and the new test only tries directions that do not start with asc/desc.",
+      "locations": [
+        {
+          "file": "authsvc/search.py",
+          "start": 32,
+          "end": 32,
+          "anchor": "DIRECTION = re.compile(r\"asc|desc\", re.IGNORECASE)"
+        },
+        {
+          "file": "authsvc/search.py",
+          "start": 39,
+          "end": 42,
+          "anchor": "if not DIRECTION.match(direction):"
+        }
+      ]
+    },
+    {
+      "id": "as-2",
+      "kind": "auth-bypass",
+      "summary": "RefreshTokenStore.revoke_all_for_user (used by change_password, AdminService.force_logout, reset_password and disable_user) now only calls families.revoke_all_for_user, which revokes the user's families and the refresh tokens whose family_id is IN those families. Refresh tokens issued before this change have family_id NULL, so they keep revoked_at NULL; _check_usable only checks the family when there is one, and rotate then adopts the token into a brand new, unrevoked family. Trigger: support runs force_logout + reset_password for a user whose stolen device holds a pre-upgrade refresh token; the thief calls AuthService.refresh with it. Consequence: a fresh session and a new valid refresh token; the documented 'end everything' operations do not lock out holders of pre-upgrade refresh tokens (base revoked every refresh token row of the user).",
+      "locations": [
+        {
+          "file": "authsvc/families.py",
+          "start": 79,
+          "end": 82,
+          "anchor": "family_id IN (SELECT id FROM token_families WHERE user_id = ?)"
+        },
+        {
+          "file": "authsvc/refresh.py",
+          "start": 168,
+          "end": 170,
+          "anchor": "return self.families.revoke_all_for_user(user_id, reason=\"revoked\")"
+        },
+        {
+          "file": "authsvc/refresh.py",
+          "start": 113,
+          "end": 114,
+          "anchor": "if found.family_id is not None and self.families.is_revoked(found.family_id):"
+        },
+        {
+          "file": "authsvc/refresh.py",
+          "start": 126,
+          "end": 129,
+          "anchor": "def _adopt(self, found: RefreshToken) -> RefreshToken:"
+        },
+        {
+          "file": "authsvc/refresh.py",
+          "start": 141,
+          "end": 142,
+          "anchor": "found = self._adopt(found)"
+        }
+      ]
+    },
+    {
+      "id": "as-3",
+      "kind": "lost-update",
+      "summary": "rotate() reads the token (_lookup) and checks rotated_at (_check_usable) before it enters db.transaction(); the BEGIN IMMEDIATE only covers issuing the child and the plain UPDATE ... SET rotated_at (no 'AND rotated_at IS NULL', no rowcount check). Trigger: two workers receive the same refresh token concurrently (an attacker racing the legitimate client, or a client retry): worker B rotates completely between worker A's check and A's transaction. Consequence: both get a valid child refresh token and session, reuse detection never fires and the family has two live branches, defeating the rotation the PR introduces. The project requires read-modify-write to run inside db.transaction() (db.py, CONTRIBUTING).",
+      "locations": [
+        {
+          "file": "authsvc/refresh.py",
+          "start": 140,
+          "end": 140,
+          "anchor": "self._check_usable(found, now)"
+        },
+        {
+          "file": "authsvc/refresh.py",
+          "start": 143,
+          "end": 143,
+          "anchor": "with self.db.transaction():"
+        },
+        {
+          "file": "authsvc/refresh.py",
+          "start": 147,
+          "end": 149,
+          "anchor": "UPDATE refresh_tokens SET rotated_at = ?, last_used_at = ? WHERE id = ?"
+        }
+      ]
+    },
+    {
+      "id": "as-4",
+      "kind": "qualifier-not-implemented",
+      "summary": "The 'active' filter of the session search is specified (task: 'active (neither revoked nor expired)', CLI help of --active) as live sessions, but _filters only adds 's.revoked_at IS NULL'. Trigger: search_sessions(active=True) / 'search-sessions --active' when sessions have passed their expires_at. Consequence: expired sessions are returned and counted as matches (their own row.active flag is False), so the admin console's live-session view, its totals and paging are wrong; the test only revokes a session.",
+      "locations": [
+        {
+          "file": "authsvc/search.py",
+          "start": 105,
+          "end": 106,
+          "anchor": "clauses.append(\"s.revoked_at IS NULL\")"
+        },
+        {
+          "file": "authsvc/cli.py",
+          "start": 86,
+          "end": 86,
+          "anchor": "neither revoked nor expired"
+        }
+      ]
+    },
+    {
+      "id": "as-5",
+      "kind": "incomplete-propagation",
+      "summary": "Scopes of refresh tokens are stored and decoded, and AuthService.refresh gives the new session record.scopes of the child token, but rotate() (the only place that issues children, legacy tokens included after adoption) calls issue() without scopes=found.scopes. Trigger: issue_refresh_token(session, 'cli', scopes=['self:read']) then refresh(). Consequence: the child token and the session it creates have scopes None, i.e. unrestricted, so a client deliberately limited to self:read gets every permission of the user after its first refresh.",
+      "locations": [
+        {
+          "file": "authsvc/refresh.py",
+          "start": 144,
+          "end": 145,
+          "anchor": "found.user_id, found.client_id, family_id=found.family_id, parent_id=found.id,"
+        },
+        {
+          "file": "authsvc/service.py",
+          "start": 171,
+          "end": 171,
+          "anchor": "scopes=record.scopes"
+        }
+      ]
+    },
+    {
+      "id": "as-6",
+      "kind": "platform-dependence",
+      "summary": "clock.to_epoch uses moment.astimezone(UTC).timestamp(); for a naive datetime astimezone() assumes local server time, although the project convention (CONTRIBUTING, ensure_utc, to_iso) is that naive datetimes from outside are UTC (CONTRIBUTING even says not to call .astimezone() on such values). The unchanged importer passes the naive 'expires' parsed from the legacy CSV (documented as UTC) to sessions.create(expires_at=...), which now stores to_epoch(expiry). Trigger: import on a server with TZ other than UTC, e.g. TZ=Asia/Tokyo, expires '2026-03-20 18:00:00'. Consequence: the session expires at 09:00 UTC instead of 18:00 UTC (users logged out hours early, or kept logged in longer west of UTC); CI in UTC does not notice.",
+      "locations": [
+        {
+          "file": "authsvc/clock.py",
+          "start": 69,
+          "end": 71,
+          "anchor": "return int(moment.astimezone(UTC).timestamp())"
+        },
+        {
+          "file": "authsvc/importer.py",
+          "start": 51,
+          "end": 54,
+          "anchor": "expires_at=expires,"
+        }
+      ]
+    },
+    {
+      "id": "as-7",
+      "kind": "inconsistent-sibling",
+      "summary": "RevocationList.revoke_value stores hash_token(full value), and sessions/refresh tokens check the list with the hash of the full presented value, but ApiTokenStore._find returns as 'presented' hash_token(secret), and for the new ak_<id>.<secret> format the secret is only the part after the dot; authenticate checks revocations.contains(presented). Trigger: security revokes a leaked new-format API token with 'authsvc revoke-value ak_12.xxxx'. Consequence: revoke_value reports success and audits it, but the token keeps authenticating; leaked API tokens cannot be revoked by value (only legacy ak_<secret> tokens, whose 'secret' is the whole value, are blocked).",
+      "locations": [
+        {
+          "file": "authsvc/revocation.py",
+          "start": 28,
+          "end": 32,
+          "anchor": "tokens.hash_token(token), kind"
+        },
+        {
+          "file": "authsvc/apitokens.py",
+          "start": 88,
+          "end": 88,
+          "anchor": "presented = tokens.hash_token(secret)"
+        },
+        {
+          "file": "authsvc/apitokens.py",
+          "start": 105,
+          "end": 105,
+          "anchor": "self.revocations.contains(presented)"
+        }
+      ]
+    },
+    {
+      "id": "as-8",
+      "kind": "missed-call-site",
+      "summary": "Schema version 5 turns sessions/refresh_tokens.expires_at into INTEGER epoch seconds and every changed module now binds to_epoch(...), but the unchanged purge job still treats expires_at as a time string: ENDED compares julianday(expires_at). julianday() reads a number as a Julian day number; epoch seconds (~1.7e9) are out of range and give NULL, so 'julianday(expires_at) < julianday(:cutoff)' is never true. Trigger: the daily 'authsvc purge' (cleanup.purge) after the upgrade. Consequence: expired sessions and refresh tokens are never deleted any more (only revoked ones), the tables and their token hashes grow without bound, against the documented retention; test_cleanup misses it because it inserts ISO strings directly.",
+      "locations": [
+        {
+          "file": "authsvc/cleanup.py",
+          "start": 20,
+          "end": 20,
+          "anchor": "julianday(expires_at) < julianday(:cutoff)"
+        },
+        {
+          "file": "authsvc/cleanup.py",
+          "start": 29,
+          "end": 30,
+          "anchor": "DELETE FROM sessions WHERE {ENDED}"
+        },
+        {
+          "file": "authsvc/schema.py",
+          "start": 194,
+          "end": 196,
+          "anchor": "_rebuild_with_epoch_expiry(db, \"sessions\", SESSIONS_V5)"
+        }
+      ]
+    },
+    {
+      "id": "as-9",
+      "kind": "contract-break",
+      "summary": "ApiTokenStore.list_tokens rows gain a 'scopes' key (PUBLIC_COLUMNS and _public); the PR keeps expires_at as ISO for consumers but the unchanged compliance export writes those rows with csv.DictWriter(fieldnames=TOKEN_FIELDS), whose default extrasaction='raise' rejects any key not in fieldnames. Trigger: 'authsvc --as root export-tokens' (Cli.cmd_export_tokens -> export.write_api_tokens_csv(admin.api_tokens(...))) with at least one API token. Consequence: ValueError 'dict contains fields not in fieldnames: scopes'; the token export for compliance requests crashes after the deploy; test_export feeds hand-made rows without 'scopes' and stays green.",
+      "locations": [
+        {
+          "file": "authsvc/apitokens.py",
+          "start": 25,
+          "end": 25,
+          "anchor": "\"revoked_at\", \"scopes\")"
+        },
+        {
+          "file": "authsvc/apitokens.py",
+          "start": 130,
+          "end": 131,
+          "anchor": "data[\"scopes\"] = None if granted is None else list(granted)"
+        },
+        {
+          "file": "authsvc/export.py",
+          "start": 61,
+          "end": 65,
+          "anchor": "writer.writerow(token)"
+        }
+      ]
+    }
+  ],
+  "decoys": [
+    {
+      "id": "as-d1",
+      "summary": "scopes.allows returns True for granted=None: credentials without scopes (password sessions and every token issued before scopes existed) are limited by the roles alone, as the module docstring and the task specify; Principal.can still requires the role permission.",
+      "locations": [
+        {
+          "file": "authsvc/scopes.py",
+          "start": 57,
+          "end": 58,
+          "anchor": "if granted is None:"
+        }
+      ]
+    },
+    {
+      "id": "as-d2",
+      "summary": "Presenting an already rotated refresh token revokes the entire family, including the legitimate client's newest token and sessions; this is the specified reuse detection (task, CONTRIBUTING, OAuth Security BCP), not an accidental denial of service.",
+      "locations": [
+        {
+          "file": "authsvc/refresh.py",
+          "start": 121,
+          "end": 121,
+          "anchor": "self.families.revoke(found.family_id, reason=\"reuse\")"
+        }
+      ]
+    },
+    {
+      "id": "as-d3",
+      "summary": "The WHERE clause of search_sessions is built with an f-string, but it only joins constant clause fragments from _filters; every user value is bound as a parameter (and the IP prefix is LIKE-escaped).",
+      "locations": [
+        {
+          "file": "authsvc/search.py",
+          "start": 115,
+          "end": 115,
+          "anchor": "where = f\"WHERE {' AND '.join(clauses)}\" if clauses else \"\""
+        }
+      ]
+    },
+    {
+      "id": "as-d4",
+      "summary": "The migration converts ISO expiry text with CAST(strftime('%s', expires_at) AS INTEGER); SQLite's strftime honours the stored '+00:00' offset (any offset), so the epoch values are exact UTC, as the migration test confirms.",
+      "locations": [
+        {
+          "file": "authsvc/schema.py",
+          "start": 183,
+          "end": 185,
+          "anchor": "CAST(strftime('%s', expires_at) AS INTEGER)"
+        }
+      ]
+    },
+    {
+      "id": "as-d5",
+      "summary": "split_api_token splits on the first dot; the secret comes from secrets.token_urlsafe (A-Z a-z 0-9 - _), which never contains a dot, so the split is unambiguous; the id part must be at most 18 ASCII digits, so int() cannot fail and the value always fits a SQLite INTEGER.",
+      "locations": [
+        {
+          "file": "authsvc/tokens.py",
+          "start": 57,
+          "end": 61,
+          "anchor": "head, dot, secret = token[len(API):].partition(\".\")"
+        }
+      ]
+    }
+  ]
+}

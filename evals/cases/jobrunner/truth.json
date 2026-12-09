@@ -1,0 +1,256 @@
+{
+  "size": "xl",
+  "defects": [
+    {
+      "id": "jr-1",
+      "kind": "ordering-assumption",
+      "summary": "Executor._settle appends results in completion order (run() now returns them 'in the order the jobs finished'), but the unchanged summary.summarize still takes results[-1] as the run's last job and uses its output as the output of the run. summary.py documents that as 'the output of its last job (for a pipeline, its final step)', and the unchanged CONTRIBUTING.md 'Order' rule says 'Results are returned in the order the jobs ran; reports and the run summary rely on that.' Trigger: a jobfile with an independent job declared before a pipeline (cleanup; extract -> publish) where cleanup finishes after publish. Consequence: summary.last_job is 'cleanup' and `run --output FILE` / the stored run record get cleanup's output instead of publish's (with workers=1 it is publish); the run's output depends on thread timing.",
+      "locations": [
+        {
+          "file": "jobrunner/executor.py",
+          "start": 174,
+          "end": 174,
+          "anchor": "results.append(result)"
+        },
+        {
+          "file": "jobrunner/executor.py",
+          "start": 80,
+          "end": 81,
+          "anchor": "in the order the jobs finished"
+        },
+        {
+          "file": "jobrunner/summary.py",
+          "start": 60,
+          "end": 60,
+          "anchor": "last = results[-1] if results else None"
+        },
+        {
+          "file": "jobrunner/summary.py",
+          "start": 71,
+          "end": 72,
+          "anchor": "output=last.output if last is not None and last.ok else None"
+        },
+        {
+          "file": "CONTRIBUTING.md",
+          "start": 21,
+          "end": 22,
+          "anchor": "reports and the run summary rely on that"
+        }
+      ]
+    },
+    {
+      "id": "jr-2",
+      "kind": "contract-break",
+      "summary": "Graph.ready() changed from returning a (possibly empty) list to a generator. The unchanged plan.build_plan detects blocked jobs with `if not ready: raise BlockedError(pending)`; a generator object is always truthy, so for a blocked selection the wave is empty, `pending` never shrinks and the loop never ends. Trigger: `jobrunner plan --only deploy` (or Runner.plan(['deploy'], with_deps=False)) when deploy depends on build and build has not succeeded yet. Consequence: the plan command hangs forever instead of reporting BlockedError.",
+      "locations": [
+        {
+          "file": "jobrunner/graph.py",
+          "start": 109,
+          "end": 109,
+          "anchor": "def ready(self, done: Collection[str], running: Collection[str] = ()) -> Iterator[Job]:"
+        },
+        {
+          "file": "jobrunner/graph.py",
+          "start": 122,
+          "end": 123,
+          "anchor": "yield job"
+        },
+        {
+          "file": "jobrunner/plan.py",
+          "start": 32,
+          "end": 34,
+          "anchor": "if not ready:"
+        }
+      ]
+    },
+    {
+      "id": "jr-3",
+      "kind": "lost-update",
+      "summary": "Every metrics update in the new executor goes through _count/_observe under Executor._lock (Metrics does no locking; metrics.py and CONTRIBUTING require callers to lock), except the retry path in the worker thread, which still calls self.metrics.incr('job.retries') directly. Metrics.incr (unchanged) is a read-modify-write of the counter dict. Trigger: several jobs failing and retrying at the same time on different workers. Consequence: increments are lost, so job.retries in the run record / `run --json` metrics is lower than the retries actually done (RunSummary.retries, computed from attempts, stays correct). Under the GIL the race is rare: a few lost increments out of thousands of concurrent retries without instrumentation, reliably reproducible only with a widened window.",
+      "locations": [
+        {
+          "file": "jobrunner/executor.py",
+          "start": 250,
+          "end": 250,
+          "anchor": "self.metrics.incr(\"job.retries\")"
+        },
+        {
+          "file": "jobrunner/metrics.py",
+          "start": 34,
+          "end": 35,
+          "anchor": "self._counters[name] = self.counter(name) + value"
+        }
+      ]
+    },
+    {
+      "id": "jr-4",
+      "kind": "incomplete-propagation",
+      "summary": "The PR adds Status.RUNNING and writes it to the state file (mark_running, persisted by every checkpoint), but the unchanged report.py has no entry for it in MARKS and render_status indexes MARKS[status]. Trigger: `jobrunner status` while a run is in progress or after a run was killed/crashed (exactly the situation checkpoints are for; cli.cmd_status even prints the 'in progress or was interrupted' line first). Consequence: the status command crashes with KeyError: <Status.RUNNING>.",
+      "locations": [
+        {
+          "file": "jobrunner/status.py",
+          "start": 19,
+          "end": 19,
+          "anchor": "RUNNING = \"running\""
+        },
+        {
+          "file": "jobrunner/state.py",
+          "start": 114,
+          "end": 114,
+          "anchor": "entry[\"status\"] = Status.RUNNING.value"
+        },
+        {
+          "file": "jobrunner/report.py",
+          "start": 61,
+          "end": 61,
+          "anchor": "MARKS[status],"
+        },
+        {
+          "file": "jobrunner/report.py",
+          "start": 12,
+          "end": 18,
+          "anchor": "MARKS = {"
+        }
+      ]
+    },
+    {
+      "id": "jr-5",
+      "kind": "resource-leak",
+      "summary": "StateFile.checkpoint() acquires the state lock with a timeout and releases it after the write without try/finally. When the write raises OSError (disk full, permission denied, state directory not creatable), Executor._maybe_checkpoint only logs a warning and the run goes on, but the lock stays held. Consequence: the next mark_running/set_result (worker threads) or set_result for a skipped job (scheduler thread) blocks forever and the whole run hangs.",
+      "locations": [
+        {
+          "file": "jobrunner/state.py",
+          "start": 163,
+          "end": 166,
+          "anchor": "self._lock.release()"
+        }
+      ]
+    },
+    {
+      "id": "jr-6",
+      "kind": "non-atomic-write",
+      "summary": "Checkpoints write the state file with fsutil.write_json (open 'w' truncates, then writes in place) instead of fsutil.atomic_write_json, which the project requires for every file it reads back (fsutil docstring, CONTRIBUTING, state.py docstring) and which save() still uses. Trigger: a kill/crash or ENOSPC during a checkpoint, which now happens repeatedly during every run. Consequence: an empty or truncated state.json; StateFile.load raises 'corrupt state file', so `run --resume` and `status` fail and the statuses of all jobs, including earlier runs, are lost.",
+      "locations": [
+        {
+          "file": "jobrunner/state.py",
+          "start": 137,
+          "end": 138,
+          "anchor": "fsutil.write_json(self.path, data)"
+        }
+      ]
+    },
+    {
+      "id": "jr-7",
+      "kind": "swallowed-error",
+      "summary": "In the scheduler loop an exception from future.result() is logged and dropped with `continue`: the job is neither settled nor re-raised. Exceptions there come from the worker outside the job function, above all HookError from a strict hook on job_start/job_success/job_failure, which by contract (hooks.py, executor docstring) must abort the run (CLI exit 2). Trigger: --strict-hooks with a job_success hook that raises. Consequence: the job is never recorded as settled, Graph.ready yields it again and it is resubmitted; the run never ends and the job (e.g. a deploy) is executed over and over.",
+      "locations": [
+        {
+          "file": "jobrunner/executor.py",
+          "start": 111,
+          "end": 113,
+          "anchor": "except Exception:"
+        }
+      ]
+    },
+    {
+      "id": "jr-8",
+      "kind": "exhausted-iterator",
+      "summary": "_schedule passes the `ready` generator (Graph.ready now yields) to _log_round, which, when DEBUG logging is enabled, consumes it with ', '.join(job.name for job in ready); the following `for job in ready` then gets nothing. Trigger: `jobrunner -vv run` (logutil maps -vv to DEBUG). Consequence: no job is ever submitted, the loop ends at once and _finish_unreached marks every job CANCELLED; the run does nothing and exits 1.",
+      "locations": [
+        {
+          "file": "jobrunner/executor.py",
+          "start": 142,
+          "end": 144,
+          "anchor": "self._log_round(ready, running)"
+        },
+        {
+          "file": "jobrunner/executor.py",
+          "start": 156,
+          "end": 157,
+          "anchor": "names = \", \".join(job.name for job in ready) or \"-\""
+        }
+      ]
+    },
+    {
+      "id": "jr-9",
+      "kind": "unit-mismatch",
+      "summary": "config.checkpoint_interval is in milliseconds (default 2000; config docstring and docs/configuration.md), but Runner passes it unchanged as Executor(checkpoint_interval=...), which is in seconds (executor docstring, default 2.0; CONTRIBUTING: durations are seconds). Trigger: any run through the Runner/CLI with the default configuration. Consequence: checkpoints happen at most every 2000 s (33 min), so ordinary runs are never checkpointed and a crash still loses all progress, defeating `--resume` after an interrupted run.",
+      "locations": [
+        {
+          "file": "jobrunner/runner.py",
+          "start": 114,
+          "end": 114,
+          "anchor": "checkpoint_interval=self.config.checkpoint_interval,"
+        },
+        {
+          "file": "jobrunner/config.py",
+          "start": 33,
+          "end": 33,
+          "anchor": "checkpoint_interval: int = 2000"
+        }
+      ]
+    }
+  ],
+  "decoys": [
+    {
+      "id": "jr-d1",
+      "summary": "HookManager.fire iterates a snapshot taken under the lock (self.handlers(event)) and calls the handlers without holding it. That is intended: a handler registered during a fire is called from the next fire on (documented in the docstring and tested), and not holding the lock lets handlers register handlers without deadlocking.",
+      "locations": [
+        {
+          "file": "jobrunner/hooks.py",
+          "start": 108,
+          "end": 108,
+          "anchor": "for handler in self.handlers(event):"
+        }
+      ]
+    },
+    {
+      "id": "jr-d2",
+      "summary": "_stop_run ignores the return value of future.cancel(). Correct: cancel() only fails for futures that are already running; those jobs finish and are settled normally by the loop (documented fail-fast behaviour), queued ones come back cancelled and are settled as CANCELLED via future.cancelled().",
+      "locations": [
+        {
+          "file": "jobrunner/executor.py",
+          "start": 184,
+          "end": 185,
+          "anchor": "future.cancel()"
+        }
+      ]
+    },
+    {
+      "id": "jr-d3",
+      "summary": "resolve_workers accepts 0. It is mapped to one worker per CPU (at least 1, capped at MAX_WORKERS) before it reaches ThreadPoolExecutor, as documented in docs/configuration.md and the --workers help; negative values are rejected.",
+      "locations": [
+        {
+          "file": "jobrunner/config.py",
+          "start": 66,
+          "end": 67,
+          "anchor": "return min(os.cpu_count() or 1, MAX_WORKERS)"
+        }
+      ]
+    },
+    {
+      "id": "jr-d4",
+      "summary": "_maybe_checkpoint reads and writes self._last_checkpoint without Executor._lock. Correct: it is only called from the scheduler loop in run(), on the caller's thread; workers never touch it.",
+      "locations": [
+        {
+          "file": "jobrunner/executor.py",
+          "start": 200,
+          "end": 200,
+          "anchor": "self._last_checkpoint = now"
+        }
+      ]
+    },
+    {
+      "id": "jr-d5",
+      "summary": "FakeClock.sleep holds the clock lock and calls advance(), which takes the same lock again. No deadlock: the lock is a threading.RLock, so the re-entrant acquire by the same thread succeeds and sleeps/now/monotonic stay consistent.",
+      "locations": [
+        {
+          "file": "jobrunner/clock.py",
+          "start": 64,
+          "end": 67,
+          "anchor": "self.advance(seconds)"
+        }
+      ]
+    }
+  ]
+}

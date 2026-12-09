@@ -1,0 +1,275 @@
+{
+  "size": "xl",
+  "defects": [
+    {
+      "id": "dk-1",
+      "kind": "injection",
+      "summary": "A hook template that contains shell syntax (|, >, &&, ;, $()) is rendered as one string and run with /bin/sh -c, inserting {message}, {ref} and the other values verbatim; CONTRIBUTING forbids sh -c and every other command is an argument list. Trigger: post_deploy hook 'echo {message} | cat > note.txt' and 'deploy --message \"x; touch /tmp/pwned\"' (or a CI branch name such as 'x;id>/tmp/p' passed as --ref): the injected command runs on the deploy host.",
+      "locations": [
+        {
+          "file": "deploykit/hookcmds.py",
+          "start": 60,
+          "end": 62,
+          "anchor": "return [\"/bin/sh\", \"-c\", templating.render(template, values)]"
+        },
+        {
+          "file": "deploykit/hookcmds.py",
+          "start": 43,
+          "end": 47,
+          "anchor": "if uses_shell(template):"
+        }
+      ]
+    },
+    {
+      "id": "dk-2",
+      "kind": "path-traversal",
+      "summary": "The tar extractor only rejects member names whose normalized form starts with '..' and then uses os.path.join(dest, name); an absolute member name such as '/home/deploy/.ssh/authorized_keys' makes os.path.join return that absolute path, so 'deploy --artifact app.tar.gz' (with the default strip_components 0) writes files anywhere on the host. The zip extractor uses paths.safe_join and is not affected.",
+      "locations": [
+        {
+          "file": "deploykit/archives.py",
+          "start": 100,
+          "end": 102,
+          "anchor": "if os.path.normpath(name).startswith(\"..\"):"
+        }
+      ]
+    },
+    {
+      "id": "dk-3",
+      "kind": "non-atomic-write",
+      "summary": "mark_activated rewrites manifest.json in place with Path.write_text (truncate, then write) instead of fsutil.atomic_write_json, which the project requires for files other commands read. If the process is killed or the disk is full during the rewrite right after activation, the live release keeps a truncated manifest and releases.release_info raises JSONDecodeError, so 'deploykit releases' and 'status' crash with a traceback.",
+      "locations": [
+        {
+          "file": "deploykit/manifest.py",
+          "start": 68,
+          "end": 72,
+          "anchor": "Path(manifest_path(release_path)).write_text("
+        }
+      ]
+    },
+    {
+      "id": "dk-4",
+      "kind": "help-contradicts-code",
+      "summary": "The --dry-run help says the plan is printed without running any command or writing anything under the target root, but Deployer.plan() (used by --dry-run) runs the target's build command via artifacts.build_artifact and creates the layout directories and a staging copy under the root. Trigger: 'deploykit deploy --dry-run' on a target with \"build\": [\"make\", \"release\"] runs make release.",
+      "locations": [
+        {
+          "file": "deploykit/cli.py",
+          "start": 38,
+          "end": 43,
+          "anchor": "without running any command"
+        },
+        {
+          "file": "deploykit/deploy.py",
+          "start": 130,
+          "end": 130,
+          "anchor": "artifact = artifacts.build_artifact(ctx, stage, rid)"
+        }
+      ]
+    },
+    {
+      "id": "dk-5",
+      "kind": "resource-leak",
+      "summary": "plan() leaves the built source in a staging directory that execute() only discards in a finally inside 'with lock:'; when acquiring the lock fails (LockError because another deploy runs) the finally is never reached and the full staging copy stays in <root>/.staging forever. Trigger: run 'deploykit deploy' while another deploy holds the lock: every attempt leaks a complete copy of the artifact (status then reports staging leftovers). The same leak happens for any exception in plan() after the build's try block: when rendering the hook commands raises (for example the dk-9 TemplateError) or list_releases fails, the staging copy is never discarded.",
+      "locations": [
+        {
+          "file": "deploykit/deploy.py",
+          "start": 169,
+          "end": 170,
+          "anchor": "with lock:"
+        },
+        {
+          "file": "deploykit/deploy.py",
+          "start": 195,
+          "end": 199,
+          "anchor": "staging.discard(plan.stage)"
+        },
+        {
+          "file": "deploykit/deploy.py",
+          "start": 128,
+          "end": 128,
+          "anchor": "stage = staging.create(self.layout)"
+        },
+        {
+          "file": "deploykit/deploy.py",
+          "start": 140,
+          "end": 143,
+          "anchor": "plan.hooks[phase] = [hookcmds.describe(h.template, values) for h in self.target.hook_commands(phase)]"
+        }
+      ]
+    },
+    {
+      "id": "dk-6",
+      "kind": "stale-cache",
+      "summary": "An archive deploy creates releases/<id> with os.makedirs and never calls releases.invalidate(), although plan() has already memoized list_releases(). When the health check of an archive deploy fails, the automatic rollback runs the unchanged rollback.rollback_target, whose stale id list lacks the live release, so ids.index(current) raises ValueError: the rollback crashes with a traceback and the failing release stays live. (The stale list also makes the prune after an archive deploy keep one release too many.)",
+      "locations": [
+        {
+          "file": "deploykit/deploy.py",
+          "start": 222,
+          "end": 223,
+          "anchor": "os.makedirs(path)"
+        },
+        {
+          "file": "deploykit/rollback.py",
+          "start": 21,
+          "end": 21,
+          "anchor": "position = ids.index(current)"
+        }
+      ]
+    },
+    {
+      "id": "dk-7",
+      "kind": "contract-break",
+      "summary": "create_release no longer writes the RELEASE info file (the manifest replaces it), but the unchanged cleanup.incomplete_releases still treats a release directory without releases.INFO_FILE as the leftover of an interrupted deploy. Trigger: deploy three times with this version, then 'deploykit prune' (even with keep_releases 5): remove_incomplete deletes every release except the live one, so rollback is no longer possible.",
+      "locations": [
+        {
+          "file": "deploykit/releases.py",
+          "start": 87,
+          "end": 93,
+          "anchor": "os.replace(staged_dir, path)"
+        },
+        {
+          "file": "deploykit/cleanup.py",
+          "start": 40,
+          "end": 40,
+          "anchor": "releases.INFO_FILE"
+        },
+        {
+          "file": "deploykit/releases.py",
+          "start": 4,
+          "end": 7,
+          "anchor": "cleanup.remove_incomplete() relies on that"
+        }
+      ]
+    },
+    {
+      "id": "dk-8",
+      "kind": "unit-mismatch",
+      "summary": "The deploy (and deploy_failed) events now log duration from Stopwatch.elapsed(), which is milliseconds, while the log contract and the unchanged history module use seconds. Trigger: any deploy that takes 3 s is logged as duration 3000; 'deploykit history' shows it as 50m 00s and slow_deploys flags it as slower than SLOW_DEPLOY_SECONDS (600).",
+      "locations": [
+        {
+          "file": "deploykit/deploy.py",
+          "start": 205,
+          "end": 210,
+          "anchor": "result.duration = self.watch.elapsed()"
+        },
+        {
+          "file": "deploykit/history.py",
+          "start": 62,
+          "end": 62,
+          "anchor": "r.duration > threshold"
+        },
+        {
+          "file": "deploykit/deploy.py",
+          "start": 262,
+          "end": 262,
+          "anchor": "duration=self.watch.elapsed()"
+        },
+        {
+          "file": "deploykit/timing.py",
+          "start": 24,
+          "end": 26,
+          "anchor": "return _ms(self.clock.monotonic() - self.started)"
+        }
+      ]
+    },
+    {
+      "id": "dk-9",
+      "kind": "inconsistent-sibling",
+      "summary": "Config validation (HOOK_PLACEHOLDERS) and the docs accept the placeholder {release_path}, but Deployer._hook_values provides the key 'release_dir'. Trigger: a hook 'bin/migrate --path {release_path}' loads fine, then every deploy (and --dry-run) fails with TemplateError 'unknown placeholder {release_path}'.",
+      "locations": [
+        {
+          "file": "deploykit/deploy.py",
+          "start": 157,
+          "end": 157,
+          "anchor": "\"release_dir\": self.layout.release_path(plan.release),"
+        },
+        {
+          "file": "deploykit/targets.py",
+          "start": 15,
+          "end": 15,
+          "anchor": "HOOK_PLACEHOLDERS = ("
+        }
+      ]
+    },
+    {
+      "id": "dk-10",
+      "kind": "lost-update",
+      "summary": "In 2.4 the release-id check, the read of the live release (previous) and the build all ran under DeployLock; the PR moves them into plan(), which deploy() runs before execute() takes the lock, although locking.py says deploy runs under the lock. Two concurrent deploys now build in the same source tree at the same time, and a deploy acts on a stale 'previous'. Trigger: deploy A plans while nothing is live, deploy B completes, then A executes and fails its health check: A raises 'there is no earlier release to roll back to' and leaves its own failing, older release live although B's good release is on disk (with an earlier release live, A would instead roll back past B).",
+      "locations": [
+        {
+          "file": "deploykit/deploy.py",
+          "start": 111,
+          "end": 115,
+          "anchor": "previous = releases.current_release(self.layout)"
+        },
+        {
+          "file": "deploykit/deploy.py",
+          "start": 102,
+          "end": 104,
+          "anchor": "return self.execute(self.plan())"
+        }
+      ]
+    }
+  ],
+  "decoys": [
+    {
+      "id": "dk-d1",
+      "summary": "Plain hook templates are split with shlex first and each word is rendered on its own, then run as an argument list without a shell; a value with spaces, quotes or ';' stays one argument and cannot inject anything.",
+      "locations": [
+        {
+          "file": "deploykit/hookcmds.py",
+          "start": 50,
+          "end": 52,
+          "anchor": "return [templating.render(word, values) for word in shlex.split(template)]"
+        }
+      ]
+    },
+    {
+      "id": "dk-d2",
+      "summary": "_strip returns None for the top-level directory entry itself ('app-1.0/' or 'app-1.0' with strip 1), which the extractors skip; this is how tar --strip-components behaves and the members below it are still extracted.",
+      "locations": [
+        {
+          "file": "deploykit/archives.py",
+          "start": 50,
+          "end": 53,
+          "anchor": "if not rest or rest == [\"\"]:"
+        }
+      ]
+    },
+    {
+      "id": "dk-d3",
+      "summary": "release_info falls back to the legacy RELEASE file only on FileNotFoundError of the manifest and returns None when neither exists; the task requires releases deployed by 2.4 to keep working, and None is the documented value for an incomplete release.",
+      "locations": [
+        {
+          "file": "deploykit/releases.py",
+          "start": 115,
+          "end": 118,
+          "anchor": "legacy = fsutil.read_json(os.path.join(path, INFO_FILE))"
+        }
+      ]
+    },
+    {
+      "id": "dk-d4",
+      "summary": "Failed post_deploy hooks are returned and reported instead of raised; the task and docs/config.md specify that a post_deploy failure is a warning, is logged (hook_failed) and does not fail the deploy, while pre_deploy failures raise HookError.",
+      "locations": [
+        {
+          "file": "deploykit/deploy.py",
+          "start": 244,
+          "end": 247,
+          "anchor": "if failures and stop:"
+        }
+      ]
+    },
+    {
+      "id": "dk-d5",
+      "summary": "The manifest stores the Stopwatch laps (milliseconds) under 'timings_ms', exactly as the field name, the manifest docstring and timing.py say; unlike the log's duration this field is meant to be in milliseconds.",
+      "locations": [
+        {
+          "file": "deploykit/manifest.py",
+          "start": 55,
+          "end": 55,
+          "anchor": "\"timings_ms\": watch.laps(),"
+        }
+      ]
+    }
+  ]
+}
