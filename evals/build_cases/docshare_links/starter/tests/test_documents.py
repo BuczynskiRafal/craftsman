@@ -97,6 +97,9 @@ class DocumentTests(unittest.TestCase):
         self.svc.move_document("user:alice", self.w.ws, self.w.doc, self.other)
         with self.assertRaises(PermissionDenied):
             self.svc.get_document("user:erin", self.other, self.w.doc)
+        self.svc.move_document("user:alice", self.other, self.w.doc, self.w.ws)
+        with self.assertRaises(PermissionDenied):
+            self.svc.get_document("user:erin", self.w.ws, self.w.doc)
 
     def test_move_needs_edit_in_target(self) -> None:
         self.svc.add_member("user:alice", self.w.ws, "frank", "admin")

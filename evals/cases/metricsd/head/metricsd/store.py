@@ -135,8 +135,6 @@ class SeriesStore:
                 return []
             lo = 0 if start is None else bisect.bisect_left(series.ts, start)
             hi = len(series) if end is None else bisect.bisect_left(series.ts, end)
-            if lo == 0 and hi == len(series):
-                return series.points
             return series.points[lo:hi]
 
     def latest(self, key: SeriesKey) -> Optional[Point]:

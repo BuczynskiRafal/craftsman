@@ -4,6 +4,9 @@ Every stage of a streaming pipeline is wrapped with :meth:`PipelineStats.track`,
 records the stage produces and the time spent producing them. Because stages pull records from
 the stage before them, the time of a stage includes the time of every stage upstream of it; the
 difference between two neighbouring stages is the cost of the later one.
+
+An :class:`~ingestor.errors.IngestError` passes through every stage downstream of the one that
+raised it; it is counted only in that stage, whose name is stored in the error's ``stage``.
 """
 
 from __future__ import annotations
@@ -57,9 +60,11 @@ class PipelineStats:
             except StopIteration:
                 break
             except IngestError as exc:
-                stage.errors += 1
-                stage.last_error = str(exc)
-                break
+                if not getattr(exc, "stage", None):
+                    exc.stage = stage.name
+                    stage.errors += 1
+                    stage.last_error = str(exc)
+                raise
             finally:
                 stage.elapsed_ms += (self._clock() - started) * 1000.0
             stage.records_out += 1

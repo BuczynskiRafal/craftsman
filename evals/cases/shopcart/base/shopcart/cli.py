@@ -28,7 +28,7 @@ from shopcart import export, reports
 from shopcart.api import ShopAPI
 from shopcart.app import Shop
 from shopcart.errors import ShopError
-from shopcart.validation import parse_quantity_text
+from shopcart.validation import optional_count, parse_quantity_text
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -71,6 +71,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("report")
     p.add_argument("kind", choices=("sales", "products", "daily", "funnel"))
+    p.add_argument("--limit", help="rows of the products report (default 10)")
     p = sub.add_parser("export")
     p.add_argument("file", type=Path)
     return parser
@@ -83,7 +84,8 @@ def run(args: argparse.Namespace, shop: Shop) -> object:
         if args.kind == "sales":
             return reports.sales_by_customer(events)
         if args.kind == "products":
-            return reports.top_products(events)
+            limit = optional_count(args.limit, "--limit")
+            return reports.top_products(events) if limit is None else reports.top_products(events, limit)
         if args.kind == "funnel":
             return reports.cart_funnel(events)
         return reports.daily_revenue(events)

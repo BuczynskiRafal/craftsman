@@ -25,8 +25,8 @@ class DedupTest(unittest.TestCase):
         {"id": "3", "v": "y"},
     ]
 
-    def test_keeps_first_by_default(self):
-        out = deduplicate(self.RECORDS, ["id"])
+    def test_keep_first(self):
+        out = deduplicate(self.RECORDS, ["id"], keep="first")
         self.assertEqual([(r["id"], r["v"]) for r in out], [("1", "old"), ("2", "x"), ("3", "y")])
 
     def test_keep_last(self):
@@ -38,7 +38,7 @@ class DedupTest(unittest.TestCase):
         self.assertEqual(list(out), [{"a": 1}, {"a": 2}])
 
     def test_count(self):
-        self.assertEqual(deduplicate_with_count(self.RECORDS, ["id"]).removed, 1)
+        self.assertEqual(deduplicate_with_count(self.RECORDS, ["id"], keep="first").removed, 1)
         self.assertEqual(deduplicate_with_count(self.RECORDS, ["id"], keep="last").removed, 1)
 
     def test_bad_keep(self):

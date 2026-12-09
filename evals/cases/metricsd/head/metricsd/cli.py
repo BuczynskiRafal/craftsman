@@ -108,8 +108,7 @@ def cmd_query(args: argparse.Namespace, ctx: Context) -> int:
     store = ctx.load_store()
     engine = QueryEngine(store)
     end = ctx.time_arg(args.end) if args.end else ctx.clock.time()
-    for expr in args.expr:
-        results = engine.run(expr, end)
+    for expr, results in zip(args.expr, engine.run_many(args.expr, end)):
         if args.json:
             ctx.out(
                 json.dumps(

@@ -19,6 +19,10 @@ rename     no          after a lost answer the source may already be gone (or th
                        taken), so a second attempt fails or renames something else
 append     no          a second attempt appends the bytes again
 =========  ==========  ==================================================================
+
+Incident #212: a support script re-ran a failed batch that contained an ``append`` whose answer
+had been lost; customers' log files got duplicated chunks. That is why the flag exists and why the
+planner only emits idempotent operations.
 """
 
 from __future__ import annotations

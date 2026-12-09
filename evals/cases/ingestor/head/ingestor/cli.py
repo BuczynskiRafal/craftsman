@@ -30,7 +30,7 @@ from .jobs import load_jobs, run_jobs, summary
 from .merge import merge_files
 from .pipeline import describe, run_pipeline
 from .profile import profile_file
-from .readers import ReaderOptions, read_records
+from .readers import ReaderOptions, RecordSource
 from .schema import load_schema
 from .transforms import REGISTRY
 from .validate import validate_records
@@ -110,7 +110,7 @@ def cmd_run(args: argparse.Namespace, out: TextIO) -> int:
         return 0
     report = run_pipeline(config, resume=args.resume)
     print(report.format_text(), file=out)
-    return 0
+    return 2 if report.failed else 0
 
 
 def cmd_checkpoint(args: argparse.Namespace, out: TextIO) -> int:
@@ -135,8 +135,8 @@ def cmd_checkpoint(args: argparse.Namespace, out: TextIO) -> int:
 
 def cmd_validate(args: argparse.Namespace, out: TextIO) -> int:
     schema = load_schema(args.schema)
-    records = read_records(args.input, args.format, ReaderOptions())
-    result = validate_records(records, schema)
+    with RecordSource(args.input, args.format, ReaderOptions()) as source:
+        result = validate_records(source, schema)
     for reject in result.rejects:
         print(f"record {reject.index}: {'; '.join(reject.errors)}", file=out)
     if args.rejects:

@@ -8,7 +8,8 @@ query engine) goes through these helpers so that they agree on the boundaries.
 
 from __future__ import annotations
 
-from typing import Iterable, List, Optional, Sequence, Tuple
+import bisect
+from typing import List, Sequence, Tuple
 
 from .model import Point
 
@@ -38,23 +39,22 @@ def bucket_starts(start_ms: int, end_ms: int, width_ms: int) -> List[int]:
     return list(range(first, end_ms, width_ms))
 
 
-def split_into_buckets(points: Iterable[Point], width_ms: int) -> List[Tuple[int, List[float]]]:
+def split_into_buckets(points: Sequence[Point], width_ms: int) -> List[Tuple[int, List[float]]]:
     """Group points into ``(bucket start, [values...])`` pairs, oldest first.
 
-    Points must be sorted by timestamp, as ``SeriesStore.range`` returns them, so that one pass is
-    enough; the values inside a bucket keep the order of the points.
+    Points must be sorted by timestamp, as ``SeriesStore.range`` returns them: the end of each
+    bucket is found by bisecting the timestamps, and the values inside a bucket keep the order of
+    the points.
     """
     check_width(width_ms)
+    stamps = [ts for ts, _ in points]
     groups: List[Tuple[int, List[float]]] = []
-    end: Optional[int] = None
-    values: List[float] = []
-    for ts, value in points:
-        if end is None or ts > end:
-            start = bucket_start(ts, width_ms)
-            end = start + width_ms
-            values = []
-            groups.append((start, values))
-        values.append(value)
+    lo = 0
+    while lo < len(stamps):
+        start = bucket_start(stamps[lo], width_ms)
+        hi = bisect.bisect_right(stamps, start + width_ms, lo)
+        groups.append((start, [value for _, value in points[lo:hi]]))
+        lo = hi
     return groups
 
 

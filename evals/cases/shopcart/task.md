@@ -10,7 +10,7 @@ models (`Account`, `Cart`, `Order`), both stores, the services, `Session` and th
 (`auth.acting_user` is now `auth.acting_account`), the serializers, the CSV export, the event
 payloads and the CLI (`--account`; `--user` keeps working for existing scripts).
 Data written by 1.6 must keep working without a migration step: accounts, carts and orders
-with `user_id` load and filter like new ones, and events with `user_id` are still read.
+with `user_id` load and filter like new ones, and events written by 1.6 are still read.
 
 ## Discounts
 
@@ -21,7 +21,8 @@ in `docs/discounts.md`):
 - with a code, or automatic; restricted to skus, categories or accounts; minimum subtotal;
   validity window;
 - rules stack in a fixed order (bxgy, percent, fixed), each on what the previous ones left;
-- per-account usage limits (`per_account_limit`, see `docs/discounts.md`);
+- per-account usage limits (`per_account_limit`, see `docs/discounts.md`); cancelling an order
+  gives its uses back;
 - a cart carries up to 5 codes (`cart discount` / `cart undiscount` in the CLI; `cart coupon`
   is an alias), staff can apply a code for a customer with `on_behalf_of` / `--as`;
 - orders keep the applied discounts (`discounts`, `discount_cents`); old orders keep their

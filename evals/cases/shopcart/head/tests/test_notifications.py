@@ -33,7 +33,7 @@ class NotificationsTest(unittest.TestCase):
         self.assertIn("no reason given", cancelled.body)
 
     def test_events_before_1_7(self):
-        event = Event(5, "order.shipped", "t", {"order_id": "ord-1", "user_id": "alice", "tracking": "TRK"})
+        event = Event(5, "order.shipped", "t", {"order_id": "ord-1", "customer": "alice", "tracking": "TRK"})
         self.assertEqual(self.render(event).to, "alice@example.com")
 
     def test_savings_are_shown(self):

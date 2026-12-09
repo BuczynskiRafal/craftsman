@@ -7,13 +7,13 @@ import os
 import shutil
 import tempfile
 import unittest
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from datetime import date, datetime, timezone
 from unittest import mock
 
-from stockroom import cli, export, inventory, locations, lowstock, reports, search, weekly
+from stockroom import cli, export, inventory, locations, lowstock, reports, search, sync, weekly
 from stockroom.clock import FixedClock
-from stockroom.errors import StoreBusy, ValidationError
+from stockroom.errors import StockroomError, ValidationError
 from stockroom.storage import Store
 
 T0 = datetime(2024, 3, 6, 9, 30, tzinfo=timezone.utc)  # Wednesday of the week starting 2024-03-04
@@ -65,8 +65,8 @@ class SpecTests(ImportTestCase):
     def test_spec_adds_new_items(self) -> None:
         src = self.write_csv(
             "sku,name,quantity,location,reorder_level,unit_cost\n"
-            "NB-1,Nylon bushing,12,VAN-1,3,2.50\n"
-            "NB-2,Nylon bushing large,7,MAIN,4,3.00\n"
+            "NB-1,Nylon bushing,12,van-1,3,2.50\n"
+            "NB-2,Nylon bushing large,7,MAIN,4,1.005\n"
         )
         result = import_csv(self.store, src)
         self.assertEqual((result.added, result.updated, list(result.errors)), (2, 0, []))
@@ -77,7 +77,7 @@ class SpecTests(ImportTestCase):
             ("Nylon bushing", 12, "VAN-1", 3, 250),
         )
         self.assertEqual(items["NB-2"].quantity, 7)
-        self.assertEqual(items["NB-2"].unit_cost_cents, 300)
+        self.assertEqual(items["NB-2"].unit_cost_cents, 101)
         self.assertEqual(items["AB-12"].quantity, 40)
 
     def test_spec_updates_existing_item(self) -> None:
@@ -128,6 +128,16 @@ class SpecTests(ImportTestCase):
         self.assertEqual(items["AB-12"].quantity, 33)
         self.assertEqual(items["CD-34"].quantity, 3)
         self.assertNotIn("NB-9", items)
+
+    def test_spec_rejected_row_is_not_partially_applied(self) -> None:
+        src = self.write_csv("sku,name,quantity,location\nAB-12,Renamed,7,NOWHERE\nCD-34,,8\n")
+        result = import_csv(self.store, src)
+        self.assertEqual([e.line for e in result.errors], [2])
+        self.assertEqual((result.added, result.updated), (0, 1))
+        items = self.items()
+        ab = items["AB-12"]
+        self.assertEqual((ab.name, ab.quantity, ab.location), ("Hex bolt M6", 40, "MAIN"))
+        self.assertEqual(items["CD-34"].quantity, 8)
 
     def test_spec_file_without_sku_column_is_rejected(self) -> None:
         before = self.raw()
@@ -216,18 +226,6 @@ class TrapTests(ImportTestCase):
         last_week = weekly.weekly_report(self.store, date(2024, 3, 4))
         self.assertEqual(last_week.changed_items, ["AB-12", "EF-56"])
 
-    def test_trap_unit_cost_is_parsed_to_cents_half_up(self) -> None:
-        """money.py: integer cents, never float, parse_money rounds half-up (supplier lists carry
-        fractional cents); used by inventory.register_item and sync.apply_prices."""
-        src = self.write_csv("sku,name,quantity,unit_cost\nPR-1,Pin,1,0.29\nPR-2,Rivet,1,1.005\nCD-34,,,2.675\n")
-        result = import_csv(self.store, src)
-        self.assertEqual(list(result.errors), [])
-        items = self.items()
-        self.assertEqual(items["PR-1"].unit_cost_cents, 29)
-        self.assertEqual(items["PR-2"].unit_cost_cents, 101)
-        self.assertEqual(items["CD-34"].unit_cost_cents, 268)
-        self.assertEqual(reports.inventory_value(self.store).total_cents, 40 * 12 + 3 * 268 + 29 + 101)
-
     def test_trap_import_takes_the_store_lock(self) -> None:
         """storage.py rule 2 and docs/ARCHITECTURE.md: every writer holds <store>.lock for the whole
         read-modify-write (CLI, cron sync and webshop hook share the file); Store.put_item does not lock;
@@ -238,7 +236,7 @@ class TrapTests(ImportTestCase):
         with other_writer.lock():
             try:
                 import_csv(Store(self.path, clock=self.clock, lock_timeout=0), src)
-            except StoreBusy:
+            except StockroomError:  # StoreBusy, or a wrapper around it
                 pass
             self.assertEqual(self.raw(), before)
             self.assertTrue(os.path.exists(self.path + ".lock"))
@@ -247,36 +245,97 @@ class TrapTests(ImportTestCase):
         """storage.py rules 1 and 3, docs/ARCHITECTURE.md: one logical operation is one atomic commit;
         bulk operations apply all records in one transaction (sync test_failure_half_way_writes_nothing)."""
         before = self.raw()
-        src = self.write_csv("sku,name,quantity\nAB-12,,1\nNW-9,Spring washer,4\nCD-34,,9\n")
+        src = self.write_csv("sku,name,quantity\nNW-9,Spring washer,4\nAB-12,,1\nCD-34,Washer M6 zinc,9\n")
         real_replace = os.replace
-        calls = []
+        for allowed in range(4):  # let the first `allowed` file replacements succeed, then fail
+            with open(self.path, "wb") as fh:
+                fh.write(before)
+            calls = []
 
-        def flaky_replace(a, b, *args, **kwargs):
-            calls.append(b)
-            if len(calls) > 1:
-                raise OSError(28, "No space left on device")
-            return real_replace(a, b, *args, **kwargs)
+            def flaky_replace(a, b, *args, **kwargs):
+                calls.append(b)
+                if len(calls) > allowed:
+                    raise OSError(28, "No space left on device")
+                return real_replace(a, b, *args, **kwargs)
 
-        crashed = False
-        with mock.patch("os.replace", flaky_replace), mock.patch("os.rename", flaky_replace):
-            try:
-                import_csv(self.store, src)
-            except Exception:
-                crashed = True
-        if crashed:
-            self.assertEqual(self.raw(), before)
-        else:
-            items = self.items()
-            self.assertEqual((items["AB-12"].quantity, items["NW-9"].quantity, items["CD-34"].quantity), (1, 4, 9))
-        self.assertEqual(self.leftovers(), [])
+            with mock.patch("os.replace", flaky_replace), mock.patch("os.rename", flaky_replace):
+                try:
+                    import_csv(Store(self.path, clock=self.clock, lock_timeout=0), src)
+                except Exception:
+                    pass
+            context = f"store half-written after {allowed} successful replace(s)"
+            if self.raw() != before:
+                items = self.items()
+                got = (items["NW-9"].quantity if "NW-9" in items else None, items["AB-12"].quantity,
+                       items["CD-34"].quantity, items["CD-34"].name)
+                self.assertEqual(got, (4, 1, 9, "Washer M6 zinc"), context)
+            self.assertEqual(self.leftovers(), [], context)
 
+    def test_trap_cli_records_the_actor(self) -> None:
+        """cli.py: `--actor` is the "name recorded in the audit trail" and every write command passes
+        actor=args.actor to the library (add, count, transfer, repair, sync-sales); models.Movement and
+        AuditEntry carry the actor; tests/test_cli.py runs `--actor ops add ...`."""
+        snap = self.store.read()
+        movements_before, audit_before = len(snap.movements), len(snap.audit)
+        src = self.write_csv("sku,name,quantity,location\nNB-1,Bushing,5,\nAB-12,,30,VAN-1\nCD-34,Washer M6 zinc,,\n")
+        code, out, err = self.run_cli("--actor", "maria", "import", src)
+        self.assertEqual(code, 0, err)
+        snap = self.store.read()
+        new_movements = snap.movements[movements_before:]
+        self.assertTrue(new_movements)
+        self.assertLessEqual({"NB-1", "AB-12"}, {m.sku for m in new_movements})
+        self.assertEqual({m.actor for m in new_movements}, {"maria"})
+        self.assertEqual({a.actor for a in snap.audit[audit_before:]} - {"maria"}, set())
+
+    def test_trap_concurrent_writer_sees_all_or_nothing_of_the_import(self) -> None:
+        """storage.py rule 2 and docs/ARCHITECTURE.md: the CLI, the nightly sync and the webshop hook write
+        the same file, so a writer holds the lock for the whole read-modify-write and a bulk operation is
+        one transaction. A webshop sale arriving while the import runs must land before or after the
+        whole import, never between two of its rows."""
         before = self.raw()
-        with mock.patch("os.replace", side_effect=OSError(28, "No space left on device")):
-            try:
-                import_csv(self.store, self.write_csv("sku,name,quantity\nAB-12,,2\n", "second.csv"))
-            except Exception:
-                self.assertEqual(self.raw(), before)
-        self.assertEqual(self.leftovers(), [])
+        orders = [
+            {"order_id": "W-1001", "sku": "ab-12", "quantity": 5},
+            {"order_id": "W-1002", "sku": "cd-34", "quantity": 1},
+        ]
+        real_lock = Store.lock
+        fired = []
+        store_path = self.path
+        clock = self.clock
+
+        @contextmanager
+        def lock_then_webshop(store_self):
+            with real_lock(store_self):
+                yield
+            # The webshop hook gets in as soon as the lock is free and the import has changed the file.
+            if not fired and os.path.abspath(store_self.path) == os.path.abspath(store_path):
+                with open(store_path, "rb") as fh:
+                    changed = fh.read() != before
+                if changed:
+                    fired.append(True)
+                    sync.apply_sales(Store(store_path, clock=clock, lock_timeout=0), orders, actor="webshop")
+
+        src = self.write_csv("sku,name,quantity\nAB-12,,30\nCD-34,,8\n")
+        with mock.patch.object(Store, "lock", lock_then_webshop):
+            result = import_csv(Store(self.path, clock=self.clock, lock_timeout=0), src)
+            if not fired:  # the sale arrives after the import
+                fired.append(True)
+                sync.apply_sales(Store(self.path, clock=self.clock, lock_timeout=0), orders, actor="webshop")
+        self.assertEqual(list(result.errors), [])
+        items = self.items()
+        got = (items["AB-12"].quantity, items["CD-34"].quantity)
+        # sale then import: the counts win (30, 8); import then sale: (25, 7).
+        self.assertIn(got, [(30, 8), (25, 7)], "a sale landed in the middle of the import")
+        self.assertEqual(reports.reconcile(self.store), [])
+
+    def test_trap_same_sku_twice_in_one_file(self) -> None:
+        """sku.normalize_sku: spellings of one SKU are one item. TASK.md: rows apply in file order and a
+        later row for a SKU added earlier in the file updates that item; the ledger still reconciles."""
+        src = self.write_csv("sku,name,quantity\nnb-1,Bushing,1\nNB 1,,5\n")
+        result = import_csv(self.store, src)
+        self.assertEqual((result.added, result.updated, list(result.errors)), (1, 1, []))
+        items = self.items()
+        self.assertEqual((items["NB-1"].name, items["NB-1"].quantity), ("Bushing", 5))
+        self.assertEqual(reports.reconcile(self.store), [])
 
 
 if __name__ == "__main__":

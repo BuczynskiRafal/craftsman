@@ -2,7 +2,8 @@
 
 Billing library behind the customer portal and finance's month-end close: customers,
 invoices in integer cents, payments with idempotency keys, a double-entry ledger, and the
-reports built on it (revenue report, customer statements, dunning, ledger CSV export).
+reports built on it (revenue report, customer statements, dunning, cash-basis VAT, ledger CSV
+export).
 
 ```python
 from datetime import datetime, timezone

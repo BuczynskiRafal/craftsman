@@ -21,6 +21,9 @@ This PR moves the whole code base to **integer milliseconds since the epoch, UTC
   `rewrite_before()` for atomic in-place rewrites.
 - `export --rollup` now also works with `--format prom` (one gauge per statistic,
   `cpu:avg_5m`, ...).
+- The alert evaluator and `metricsd query` evaluate all their expressions at one instant through
+  the new `QueryEngine.run_many()`, which reads each series window from the store once instead of
+  once per rule.
 
 New command:
 

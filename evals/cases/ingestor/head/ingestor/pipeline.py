@@ -2,11 +2,16 @@
 
 Stages run in that fixed order. Each stage is a generator that pulls records from the stage
 before it, so a run holds only a few records in memory at a time, whatever the size of the input
-(``dedup keep=last`` and ``output.columns=union`` are the exceptions: they need the whole input
-before they can produce anything). Every stage keeps the order of its input.
+(``dedup keep=last``, unique schema fields and ``output.columns=union`` are the exceptions: they
+need the whole input before they can produce anything). Every stage keeps the order of its input.
 
 With a ``checkpoint`` section the run saves its position every ``checkpoint.every`` written
 records, and a run started with ``resume=True`` continues from the last checkpoint.
+
+A run that fails with an :class:`~ingestor.errors.IngestError` still returns its report, with the
+error in ``report.error`` and the failing stage in the stage statistics, so that the report file
+shows how far the run got. Without a checkpoint nothing is written; with one, the output up to the
+last checkpoint and the checkpoint itself are kept for ``resume=True``.
 """
 
 from __future__ import annotations
@@ -17,7 +22,6 @@ import time
 from pathlib import Path
 from typing import Callable, Iterator
 
-from . import record as rec
 from .checkpoint import (
     Checkpoint,
     check_matches,
@@ -29,12 +33,11 @@ from .checkpoint import (
 from .config import PipelineConfig
 from .dedup import Deduplicator
 from .enrich import Enricher
-from .errors import ConfigError
+from .errors import ConfigError, IngestError
 from .lookup import LookupTable
 from .readers import ReaderOptions, RecordSource
 from .report import RunReport
 from .stats import PipelineStats
-from .streams import take
 from .transforms import build_transforms
 from .validate import Reject, validate_stream
 from .writers import dumps, output_handle, write_records
@@ -52,7 +55,7 @@ def build_enricher(config: PipelineConfig, clock: Callable[[], float] = time.mon
     if config.enrich is None:
         return None
     settings = config.enrich
-    table = LookupTable(settings.table, settings.table_key)
+    table = LookupTable(settings.table, settings.table_key, refresh_seconds=settings.refresh_seconds, clock=clock)
     return Enricher(
         table,
         settings.key,
@@ -60,8 +63,6 @@ def build_enricher(config: PipelineConfig, clock: Callable[[], float] = time.mon
         prefix=settings.prefix,
         on_missing=settings.on_missing,
         cache_size=settings.cache_size,
-        refresh_seconds=settings.refresh_seconds,
-        clock=clock,
     )
 
 
@@ -174,9 +175,8 @@ class Pipeline:
                 source.skip(checkpoint.offset)
                 report.resumed_from = checkpoint.offset
             records = self.stages(source, rejects, report.resumed_from)
-
             if config.report.sample:
-                report.sample = [rec.copy_record(r) for r in take(records, config.report.sample)]
+                report.capture_sample(records, config.report.sample)
 
             def on_flush(written: int) -> None:
                 rejects.flush()
@@ -184,7 +184,7 @@ class Pipeline:
                     config.checkpoint.path,
                     Checkpoint(
                         input_path=str(config.input.path),
-                        offset=source.lineno,
+                        offset=source.position,
                         written=written_before + written,
                         rejected=rejected_before + rejects.count,
                         output_bytes=os.path.getsize(config.output.path),
@@ -193,19 +193,23 @@ class Pipeline:
                 )
                 report.checkpoints += 1
 
-            report.records_out = write_records(
-                config.output.path,
-                records,
-                fmt=config.output.format,
-                columns=config.output.columns,
-                delimiter=config.output.delimiter,
-                mode=mode,
-                flush_every=config.checkpoint.every if config.checkpoint is not None else 0,
-                on_flush=on_flush if config.checkpoint is not None else None,
-            )
-        rejects.flush()
-        if config.checkpoint is not None:
-            clear_checkpoint(config.checkpoint.path)
+            try:
+                report.records_out = write_records(
+                    config.output.path,
+                    records,
+                    fmt=config.output.format,
+                    columns=config.output.columns,
+                    delimiter=config.output.delimiter,
+                    mode=mode,
+                    flush_every=config.checkpoint.every if config.checkpoint is not None else 0,
+                    on_flush=on_flush if config.checkpoint is not None else None,
+                )
+            except IngestError as exc:
+                report.error = str(exc)
+        if not report.failed:
+            rejects.flush()
+            if config.checkpoint is not None:
+                clear_checkpoint(config.checkpoint.path)
 
         report.records_in = self.stats.stage("read").records_out
         report.rejected = rejects.count
@@ -215,7 +219,7 @@ class Pipeline:
             report.enriched = self.enricher.stats.enriched
             report.lookup_missing = self.enricher.stats.missing
             report.lookup_dropped = self.enricher.stats.dropped
-            report.lookup_reloads = self.enricher.stats.reloads
+            report.lookup_reloads = self.enricher.table.reloads
             report.cache = self.enricher.cache_stats()
         if config.report.stages:
             report.stages = self.stats.to_list()

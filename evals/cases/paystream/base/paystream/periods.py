@@ -67,3 +67,11 @@ def next_period(period: Period, interval: str, anchor_day: int | None = None) ->
 def days_between(start: dt.date, end: dt.date) -> int:
     """Number of whole days from ``start`` up to, not including, ``end``."""
     return (end - start).days
+
+
+def day_count(first: dt.date, last: dt.date) -> int:
+    """Number of calendar days from ``first`` to ``last``, both included.
+
+    For ranges written with their last day, as on invoices: "Mar 1 to Mar 31" is 31 days.
+    """
+    return (last - first).days + 1

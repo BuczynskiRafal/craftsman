@@ -112,7 +112,7 @@ def _offset(text: Optional[str]) -> Optional[timezone]:
 
 
 def ensure_utc(dt: datetime) -> datetime:
-    """``dt`` as an aware datetime in UTC."""
+    """``dt`` as an aware datetime in UTC; a naive ``dt`` is already UTC (CONTRIBUTING.md, "Time")."""
     return dt.astimezone(timezone.utc)
 
 
@@ -148,12 +148,13 @@ def parse_timestamp(text: str) -> int:
     if match is None:
         raise ParseError(f"bad timestamp: {text!r}")
     year, month, day, hour, minute, second, fraction, offset = match.groups()
-    micro = int((fraction or "0").ljust(6, "0"))
-    dt = datetime(int(year), int(month), int(day), int(hour or 0), int(minute or 0), int(second or 0), micro)
     tz = _offset(offset)
-    if tz is not None:
-        dt = dt.replace(tzinfo=tz)
-    return datetime_to_ms(dt)
+    try:
+        fields = [int(part or 0) for part in (year, month, day, hour, minute, second)]
+        micro = int((fraction or "0").ljust(6, "0"))
+    except ValueError:
+        raise ParseError(f"bad timestamp: {text!r}") from None
+    return datetime_to_ms(datetime(*fields, micro, tzinfo=tz))
 
 
 def parse_time_arg(text: str, now_ms: int) -> int:

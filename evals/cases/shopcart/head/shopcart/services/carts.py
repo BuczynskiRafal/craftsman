@@ -81,14 +81,18 @@ class CartService:
     def remove_item(self, cart_id: str, sku: str) -> Cart:
         return self.set_quantity(cart_id, sku, 0)
 
-    def apply_code(self, cart_id: str, code: str, applied_by: str | None = None) -> Cart:
+    def apply_code(
+        self, cart_id: str, code: str, account_id: str | None = None, applied_by: str | None = None
+    ) -> Cart:
         """Put a discount code on the cart, next to the codes it already carries.
 
-        The code must be usable by the cart's account now (known, valid, available to the
-        account, not used up); the minimum subtotal and the items are checked by every quote.
+        The code must be usable now by ``account_id`` (the cart's account when not given): known,
+        valid, available to the account, not used up. The minimum subtotal and the items are
+        checked by every quote.
         """
         cart = self.store.load_cart(cart_id)
-        rule = self.engine.check_code(require_code(code), cart.account_id, self.clock.now())
+        account_id = account_id or cart.account_id
+        rule = self.engine.check_code(require_code(code), account_id, self.clock.now())
         if cart.add_code(rule.code, self._now()):
             self.store.save_cart(cart)
             self.events.append(

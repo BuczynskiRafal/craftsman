@@ -28,6 +28,7 @@ FORMAT_VERSION = 2
 
 # Amount fields that format 1 stored as dollars, per collection.
 _V1_AMOUNTS = {
+    "customers": ("balance",),
     "invoices": ("subtotal", "discount", "tax", "total", "paid"),
     "payments": ("amount", "refunded"),
     "refunds": ("amount",),

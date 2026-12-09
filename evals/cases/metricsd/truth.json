@@ -6,42 +6,94 @@
       "kind": "unit-mismatch",
       "summary": "The scheduler now passes the clock in milliseconds (now_ms) to RetentionPolicy.apply, and configured ages come from parse_duration in ms, but the unchanged retention.py still falls back to DEFAULT_RAW_MAX_AGE = 7*24*3600 and DEFAULT_ROLLUP_MAX_AGE = 90*24*3600, which are seconds. Trigger: any configuration without retention.raw (the default config). Consequence: the hourly retention job deletes every raw point older than 604.8 s (about 10 minutes) instead of 7 days, and rollups older than about 2 hours; a config that sets only retention.raw of more than about 2 hours is rejected with 'rollups must be kept at least as long as raw points'. Unchanged code: metricsd/retention.py defaults used by RetentionPolicy.from_config.",
       "locations": [
-        {"file": "metricsd/scheduler.py", "start": 90, "end": 90, "anchor": "self.config.retention.apply(self.store, self.rollups, now_ms)"},
-        {"file": "metricsd/retention.py", "start": 18, "end": 19, "anchor": "DEFAULT_RAW_MAX_AGE = 7 * 24 * 3600"}
+        {
+          "file": "metricsd/scheduler.py",
+          "start": 92,
+          "end": 92,
+          "anchor": "self.config.retention.apply(self.store, self.rollups, now_ms)"
+        },
+        {
+          "file": "metricsd/retention.py",
+          "start": 18,
+          "end": 19,
+          "anchor": "DEFAULT_RAW_MAX_AGE = 7 * 24 * 3600"
+        }
       ]
     },
     {
       "id": "md-2",
       "kind": "contract-break",
-      "summary": "The rewritten parse_timestamp builds datetime(...) from regex groups without catching ValueError, so a well-formed but impossible date (2024-02-30T18:00:00Z, month 13, hour 25) raises a bare ValueError instead of ParseError, breaking the documented contract (CONTRIBUTING 'Errors', timeutil docstring). The unchanged alerts/silences.py load_silences only catches ParseError to skip a bad entry. Trigger: one silence entry with such an 'until' in the silences file. Consequence: read_silences raises, the scheduler's alerts job fails on every tick so no alert is ever notified, and 'metricsd alerts --silences' dies with a traceback instead of skipping the entry (the same ValueError also escapes Ingestor.ingest_lines for an ISO timestamp in a line).",
+      "summary": "The rewritten parse_timestamp wraps only the int() conversions of the regex groups in try/except ValueError (which cannot fail: the groups are digits) and calls datetime(*fields, micro, tzinfo=tz) outside it, so a well-formed but impossible time (2024-03-01T24:00, the common hand-written 'end of day', 2024-02-30, month 13) raises a bare ValueError instead of ParseError, breaking the documented contract (CONTRIBUTING 'Errors', timeutil docstring). The unchanged alerts/silences.py load_silences only catches ParseError to skip a bad entry. Trigger: one silence entry with such an 'until' in the silences file. Consequence: read_silences raises, the scheduler's alerts job fails on every tick so no alert is ever notified, and 'metricsd alerts --silences' dies with a traceback instead of skipping the entry (the same ValueError also escapes Ingestor.ingest_lines for an ISO timestamp in a line).",
       "locations": [
-        {"file": "metricsd/timeutil.py", "start": 152, "end": 152, "anchor": "dt = datetime(int(year), int(month), int(day)"},
-        {"file": "metricsd/alerts/silences.py", "start": 61, "end": 61, "anchor": "except ParseError as exc:"}
+        {
+          "file": "metricsd/timeutil.py",
+          "start": 155,
+          "end": 157,
+          "anchor": "datetime(*fields, micro, tzinfo=tz)"
+        },
+        {
+          "file": "metricsd/alerts/silences.py",
+          "start": 61,
+          "end": 61,
+          "anchor": "except ParseError as exc:"
+        }
       ]
     },
     {
       "id": "md-3",
       "kind": "platform-dependence",
-      "summary": "ensure_utc uses dt.astimezone(timezone.utc), which interprets a naive datetime in the machine's local time zone; parse_timestamp sends every timestamp without an offset through it, although CONTRIBUTING.md and docs/formats.md say a time without an offset is UTC. Trigger: parse_timestamp('2024-03-01T12:00:00') (CLI --start/--end/--at, silences 'until', line protocol) on a machine with TZ=Europe/Warsaw. Consequence: the value is 11:00Z instead of 12:00Z (shifted by the local offset, DST-dependent); results differ between machines. The tests only use Z/offset strings and the CI runs in UTC.",
+      "summary": "parse_timestamp resolves a missing offset to tz=None and builds a naive datetime, and ensure_utc converts it with dt.astimezone(timezone.utc), which interprets a naive datetime in the machine's local time zone; its new docstring claims a naive dt 'is already UTC', and CONTRIBUTING.md and docs/formats.md say a time without an offset is UTC. Trigger: parse_timestamp('2024-03-01T12:00:00') (CLI --start/--end/--at, silences 'until', line protocol) on a machine with TZ=Europe/Warsaw. Consequence: the value is 11:00Z instead of 12:00Z (shifted by the local offset, DST-dependent); results differ between machines. The tests only use Z/offset strings and the CI runs in UTC.",
       "locations": [
-        {"file": "metricsd/timeutil.py", "start": 114, "end": 116, "anchor": "return dt.astimezone(timezone.utc)"}
+        {
+          "file": "metricsd/timeutil.py",
+          "start": 114,
+          "end": 116,
+          "anchor": "return dt.astimezone(timezone.utc)"
+        },
+        {
+          "file": "metricsd/timeutil.py",
+          "start": 151,
+          "end": 151,
+          "anchor": "tz = _offset(offset)"
+        }
       ]
     },
     {
       "id": "md-4",
       "kind": "inconsistent-sibling",
-      "summary": "The new promtext.export_rollups stamps each rollup sample with row.end, while jsonl.export_rollups stamps the same row with row.start; docs/formats.md and CONTRIBUTING.md require every exported rollup point to carry the bucket start so JSON and text exports can be joined. Trigger: 'export --rollup 5m --format prom' versus '--format jsonl'. Consequence: text-format rollups are one bucket later than the JSON ones, joins by timestamp fail, and re-importing the text export puts every rollup value into the next bucket.",
+      "summary": "The new promtext.export_rollups stamps each rollup sample with row.ts, a property added to RollupRow in rollup.py that returns end - 1 (the last millisecond of the bucket), while jsonl.export_rollups stamps the same row with row.start; docs/formats.md ('Rollup timestamps') and CONTRIBUTING.md require every exported rollup point, in every format, to carry the bucket start so JSON and text exports can be joined. Trigger: 'export --rollup 5m --format prom' versus '--format jsonl'. Consequence: text-format rollups carry a timestamp width-1 ms later than the JSON ones (299999 ms for 5m), so the dashboards' join on the timestamp never matches and text rollups plot one bucket late.",
       "locations": [
-        {"file": "metricsd/exporters/promtext.py", "start": 75, "end": 75, "anchor": "{row.end}"},
-        {"file": "metricsd/exporters/jsonl.py", "start": 55, "end": 55, "anchor": "\"ts\": row.start,"}
+        {
+          "file": "metricsd/exporters/promtext.py",
+          "start": 75,
+          "end": 75,
+          "anchor": "{row.ts}"
+        },
+        {
+          "file": "metricsd/rollup.py",
+          "start": 34,
+          "end": 37,
+          "anchor": "return self.end - 1"
+        },
+        {
+          "file": "metricsd/exporters/jsonl.py",
+          "start": 55,
+          "end": 55,
+          "anchor": "\"ts\": row.start,"
+        }
       ]
     },
     {
       "id": "md-5",
       "kind": "off-by-one-boundary",
-      "summary": "The single-pass split_into_buckets starts a new group only when ts > end, but buckets are half-open [start, start+w), so a point at exactly start+w is put into the previous bucket. Trigger: samples on aligned boundaries (scrapes every minute at :00 with 5m buckets). Consequence: rollups report 6 points in one bucket and 4 in the next with wrong sums/avg/max, and downsample (which docs say is idempotent) merges each pair of already-downsampled buckets into one on every rerun, destroying data. The tests use only off-boundary timestamps.",
+      "summary": "The rewritten split_into_buckets finds the end of each bucket with bisect.bisect_right(stamps, start + width_ms, lo), which includes a point at exactly start + width, but buckets are half-open [start, start + w) (buckets.py docstring, CONTRIBUTING 'Buckets'), so a point on the next boundary is put into the previous bucket (bisect_left is needed, as the store uses everywhere). Trigger: samples on aligned boundaries (scrapes every minute at :00 with 5m buckets). Consequence: rollups report 6 points in one bucket and 4 in the next with wrong sums/avg/max, and downsample (which the docs say is idempotent) merges already-downsampled neighbouring buckets on every rerun, destroying data. The tests only put a point on the first bucket's start, never on a later boundary.",
       "locations": [
-        {"file": "metricsd/buckets.py", "start": 52, "end": 52, "anchor": "if end is None or ts > end:"}
+        {
+          "file": "metricsd/buckets.py",
+          "start": 55,
+          "end": 55,
+          "anchor": "bisect.bisect_right(stamps, start + width_ms, lo)"
+        }
       ]
     },
     {
@@ -49,24 +101,56 @@
       "kind": "missed-call-site",
       "summary": "cmd_query was not migrated: its default evaluation time is still ctx.clock.time() (float seconds) while every other command now uses clock.now_ms() / ctx.time_arg in ms. Trigger: 'metricsd query EXPR' without --end (the normal interactive use). Consequence: the query is evaluated at about 1.7e9 ms, i.e. January 1970, so every query returns no series. The CLI tests always pass --end, so it goes unnoticed.",
       "locations": [
-        {"file": "metricsd/cli.py", "start": 110, "end": 110, "anchor": "else ctx.clock.time()"}
+        {
+          "file": "metricsd/cli.py",
+          "start": 110,
+          "end": 110,
+          "anchor": "else ctx.clock.time()"
+        }
       ]
     },
     {
       "id": "md-7",
       "kind": "aliasing",
-      "summary": "SeriesStore.range now returns the store's internal series.points list when the window covers the whole series (lo == 0 and hi == len), breaking the ownership rule in the store docstring and CONTRIBUTING.md. The unchanged stats.quantile/median/spread sort the list they get in place, as allowed by that rule, and functions.quantile passes the query window straight to them. Trigger: 'metricsd query --end T \"quantile(0.5, latency[1h])\" \"latency\"' (or an alert rule using quantile/median) when the window covers the whole series. Consequence: the stored points are reordered by value while the parallel ts list is not; later range/latest/last/rate/rollups return wrong points (e.g. last() returns the maximum, with a wrong timestamp).",
+      "summary": "The new QueryEngine.run_many (now used by the alert Evaluator and 'metricsd query') caches each (series, window) read in self._windows and returns the same list object to every query that selects that window, breaking the ownership rule that every reader gets a fresh list (store docstring, CONTRIBUTING 'Ownership of point lists'). The unchanged stats.quantile/median/spread sort the list they get in place, as that rule allows, and functions.quantile/median pass the window straight to them. Trigger: two alert rules on the same selector and window, e.g. 'quantile(0.99, latency[5m]) > 0.5' followed by 'delta(latency[5m]) > 0.2' (or 'metricsd query \"median(latency[5m])\" \"last(latency[5m])\"', or an instant 'latency' after a quantile over the 5m default lookback). Consequence: every query after the quantile sees the points ordered by value: delta becomes max-min so the second alert fires spuriously, last()/instant selectors return the maximum with a wrong timestamp, rate/increase are wrong.",
       "locations": [
-        {"file": "metricsd/store.py", "start": 138, "end": 139, "anchor": "return series.points"},
-        {"file": "metricsd/stats.py", "start": 33, "end": 33, "anchor": "sort_by_value(points)"}
+        {
+          "file": "metricsd/query/engine.py",
+          "start": 75,
+          "end": 78,
+          "anchor": "return self._windows[window]"
+        },
+        {
+          "file": "metricsd/stats.py",
+          "start": 33,
+          "end": 33,
+          "anchor": "sort_by_value(points)"
+        }
       ]
     },
     {
       "id": "md-8",
       "kind": "unit-mismatch",
-      "summary": "Scheduler.run now computes the delay from now_ms, next_due() and config.tick_ms, all in milliseconds, and passes it unchanged to self._sleep, which is time.sleep (seconds). Trigger: 'metricsd run' with the default 15s tick. Consequence: the daemon sleeps 15000 s (over 4 hours) between ticks, so rollups, alerts and saves almost never run. The test passes ManualClock.advance (which takes ms) as the sleep function, so it cannot notice.",
+      "summary": "Scheduler now calls its sleep function with a number of milliseconds (documented in the scheduler docstring; the default became clock.sleep_ms and the tests pass ManualClock.advance), but the CLI, in lines the PR did not touch, still builds Context with 'sleep or time.sleep' and passes ctx.sleep to Scheduler in cmd_run, and time.sleep takes seconds. Trigger: 'metricsd run' with the default 15s tick. Consequence: the daemon sleeps 15000 s (over 4 hours) between ticks, so rollups, alerts and saves almost never run. The CLI test passes sleep=ManualClock.advance, so it cannot notice.",
       "locations": [
-        {"file": "metricsd/scheduler.py", "start": 146, "end": 148, "anchor": "self._sleep(max(delay, 0.0))"}
+        {
+          "file": "metricsd/cli.py",
+          "start": 313,
+          "end": 313,
+          "anchor": "sleep or time.sleep"
+        },
+        {
+          "file": "metricsd/cli.py",
+          "start": 232,
+          "end": 234,
+          "anchor": "sleep=ctx.sleep"
+        },
+        {
+          "file": "metricsd/scheduler.py",
+          "start": 59,
+          "end": 59,
+          "anchor": "sleep: Callable[[int], None] = sleep_ms,"
+        }
       ]
     }
   ],
@@ -74,27 +158,74 @@
     {
       "id": "md-d1",
       "summary": "_number_to_ms treats numbers below SECONDS_CUTOFF (10^11) as seconds and larger ones as milliseconds; this is the documented rule (docs/formats.md 'Timestamps', CONTRIBUTING.md) that keeps old data, silences and scripts in seconds working, and 10^11 ms is 1973 so no real ms timestamp is misread.",
-      "locations": [{"file": "metricsd/timeutil.py", "start": 96, "end": 96, "anchor": "if abs(value) < SECONDS_CUTOFF:"}]
+      "locations": [
+        {
+          "file": "metricsd/timeutil.py",
+          "start": 96,
+          "end": 96,
+          "anchor": "if abs(value) < SECONDS_CUTOFF:"
+        }
+      ]
     },
     {
       "id": "md-d2",
       "summary": "bucket_start uses ts_ms - ts_ms % width_ms, which looks wrong for timestamps before the epoch, but Python's % is a floor modulo, so bucket_start(-1, 60000) is -60000 as with the old math.floor; tested in test_buckets.",
-      "locations": [{"file": "metricsd/buckets.py", "start": 24, "end": 24, "anchor": "return ts_ms - ts_ms % width_ms"}]
+      "locations": [
+        {
+          "file": "metricsd/buckets.py",
+          "start": 25,
+          "end": 25,
+          "anchor": "return ts_ms - ts_ms % width_ms"
+        }
+      ]
     },
     {
       "id": "md-d3",
       "summary": "delete_before uses bisect_left on the timestamp list, so a point exactly at the cutoff is kept; that is the documented 'strictly older than cutoff' contract (store docstring, retention cutoffs).",
-      "locations": [{"file": "metricsd/store.py", "start": 85, "end": 85, "anchor": "index = bisect.bisect_left(series.ts, cutoff)"}]
+      "locations": [
+        {
+          "file": "metricsd/store.py",
+          "start": 85,
+          "end": 85,
+          "anchor": "index = bisect.bisect_left(series.ts, cutoff)"
+        }
+      ]
     },
     {
       "id": "md-d4",
       "summary": "from_document multiplies timestamps by 1000 only for version 1 files, which stored float seconds (persist docstring); version 2 files already hold ms and use scale 1, and int(round(float(ts))) is exact for ms values below 2^53.",
-      "locations": [{"file": "metricsd/persist.py", "start": 62, "end": 62, "anchor": "scale = MS_PER_SECOND if version == 1 else 1"}]
+      "locations": [
+        {
+          "file": "metricsd/persist.py",
+          "start": 62,
+          "end": 62,
+          "anchor": "scale = MS_PER_SECOND if version == 1 else 1"
+        }
+      ]
     },
     {
       "id": "md-d5",
       "summary": "downsample moves the cutoff back to a bucket boundary, which looks like it skips data, but it is intended: the bucket containing the cutoff still holds recent points and must not be half downsampled (task.md and the function docstring).",
-      "locations": [{"file": "metricsd/downsample.py", "start": 55, "end": 55, "anchor": "cutoff = bucket_start(cutoff_ms, width_ms)"}]
+      "locations": [
+        {
+          "file": "metricsd/downsample.py",
+          "start": 55,
+          "end": 55,
+          "anchor": "cutoff = bucket_start(cutoff_ms, width_ms)"
+        }
+      ]
+    },
+    {
+      "id": "md-d6",
+      "summary": "QueryEngine.run_many keeps its window cache in an instance attribute, which looks like it could serve stale points to later evaluations, but the cache is created at the start of each run_many call and dropped in the finally block, so a later evaluation always reads the store again (tested in test_query_engine).",
+      "locations": [
+        {
+          "file": "metricsd/query/engine.py",
+          "start": 57,
+          "end": 58,
+          "anchor": "self._windows = None"
+        }
+      ]
     }
   ]
 }

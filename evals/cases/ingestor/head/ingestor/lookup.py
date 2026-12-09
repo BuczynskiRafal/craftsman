@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import csv
 import os
+import time
 from pathlib import Path
+from typing import Callable
 
 from . import record as rec
 from .errors import ConfigError, ReaderError
@@ -23,19 +25,31 @@ class LookupTable:
     ``version`` counts how often the table has been loaded.
 
     Long streaming runs can pick up changes to the file with :meth:`reload_if_changed`, which
-    re-reads it only when its modification time or size differ from the last load.
+    re-reads it only when its modification time or size differ from the last load. With
+    ``refresh_seconds``, :meth:`get` does that by itself, at most once per ``refresh_seconds``.
     """
 
-    def __init__(self, path: str | Path, key_field: str, delimiter: str = ",", encoding: str = "utf-8") -> None:
+    def __init__(
+        self,
+        path: str | Path,
+        key_field: str,
+        delimiter: str = ",",
+        encoding: str = "utf-8",
+        refresh_seconds: float = 0,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
         self.path = Path(path)
         self.key_field = key_field
         self.delimiter = delimiter
         self.encoding = encoding
         self.version = 0
+        self.refresh_seconds = refresh_seconds
+        self._clock = clock
         self._rows: dict[str, dict] = {}
         self._stamp: tuple[int, int] | None = None
         self.columns: list[str] = []
         self.load()
+        self._checked_at = clock()
 
     def _file_stamp(self) -> tuple[int, int] | None:
         try:
@@ -82,8 +96,23 @@ class LookupTable:
         self.load()
         return True
 
+    def _maybe_refresh(self) -> None:
+        if not self.refresh_seconds:
+            return
+        now = self._clock()
+        if now - self._checked_at < self.refresh_seconds:
+            return
+        self._checked_at = now
+        self.reload_if_changed()
+
+    @property
+    def reloads(self) -> int:
+        """How often the table was loaded again after the first load."""
+        return self.version - 1
+
     def get(self, key: object) -> dict | None:
         """Return a copy of the row for ``key`` or ``None``."""
+        self._maybe_refresh()
         row = self._rows.get(rec.normalize_key(key))
         return dict(row) if row is not None else None
 

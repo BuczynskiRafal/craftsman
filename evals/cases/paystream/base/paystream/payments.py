@@ -67,7 +67,7 @@ def collect(store: Store, gateway: GatewayClient, invoice: Invoice, on: dt.date)
         raise StateError(f"invoice {invoice.id} has nothing to collect")
     charge = gateway.charge(
         customer.gateway_ref,
-        money.round_money(invoice.amount_due),
+        invoice.amount_due,
         invoice.currency,
         idempotency_key=f"{invoice.id}-{invoice.attempts}",
     )

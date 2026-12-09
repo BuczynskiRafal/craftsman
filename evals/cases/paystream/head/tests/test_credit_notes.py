@@ -1,6 +1,6 @@
 import unittest
 
-from paystream import credit_notes, invoices, payments
+from paystream import credit_notes, invoices, payments, refunds
 from paystream.errors import InvalidAmount, StateError, ValidationError
 from paystream.models import InvoiceLine
 from paystream.store import Store
@@ -83,6 +83,17 @@ class CreditNotesTest(unittest.TestCase):
         draft = invoices.new_invoice(self.store, self.customer.id, None, [InvoiceLine("Pro", 2900)])
         with self.assertRaises(StateError):
             self._issue(draft, 100)
+
+    def test_refunded_part_cannot_be_credited(self):
+        invoice = self._invoice()
+        payment = payments.record_payment(self.store, invoice, invoice.total, D(2024, 3, 2), "bank")
+        refunds.refund_payment(self.store, self.fx.gateway, payment, 2280, D(2024, 3, 3))
+        self.assertEqual(credit_notes.creditable(self.store, invoice), 1200)
+        with self.assertRaisesRegex(ValidationError, "has \\$12.00 left to give back"):
+            self._issue(invoice, 1001)
+        note = self._issue(invoice, 1000)
+        self.assertEqual(note.to_balance, 1200)
+        self.assertEqual(self.customer.balance, 1200)
 
     def test_credited_invoice_cannot_be_voided(self):
         invoice = self._invoice()

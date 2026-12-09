@@ -14,8 +14,9 @@ from shopcart.app import Shop
 from shopcart.auth import Session
 from shopcart.cache import make_key
 from shopcart.cart import Cart
+from shopcart.catalog import Product
 from shopcart.discounts.rules import rule_from_dict
-from shopcart.errors import Forbidden, NotFound, ValidationError
+from shopcart.errors import NotFound, ValidationError
 from shopcart.validation import require_sku
 
 
@@ -40,27 +41,24 @@ class ShopAPI:
     # catalog
 
     def list_products(self, session: Session, category: str | None = None) -> list[dict]:
-        """Active products with the prices of the session's tier and the sale price after
-        the automatic discounts."""
+        """Active products with the prices of the session's tier. Cached per tier and category."""
         self._check(session)
         key = make_key("products", session.tier, category)
-        now = self.shop.clock.now()
-
-        def build() -> list[dict]:
-            rows = []
-            for product in self.shop.catalog.products(category):
-                row = serializers.product_to_dict(product, session.tier)
-                sale = self.shop.engine.sale_price(product, row["price_cents"], session.account_id, now)
-                rows.append(serializers.with_sale_price(row, sale))
-            return rows
-
-        return self.shop.listing_cache.get_or_compute(key, build)
+        return self.shop.listing_cache.get_or_compute(
+            key,
+            lambda: [self._product_row(p, session) for p in self.shop.catalog.products(category)],
+        )
 
     def get_product(self, session: Session, sku: str) -> dict:
         self._check(session)
         product = self.shop.catalog.get(sku)
         if product is None:
             raise NotFound(f"no product {sku}")
+        return self._product_row(product, session)
+
+    def _product_row(self, product: Product, session: Session) -> dict:
+        """A product with the price of the session's tier and, when automatic discounts apply,
+        its sale price (``DiscountEngine.sale_price``)."""
         row = serializers.product_to_dict(product, session.tier)
         sale = self.shop.engine.sale_price(product, row["price_cents"], session.account_id, self.shop.clock.now())
         return serializers.with_sale_price(row, sale)
@@ -134,13 +132,11 @@ class ShopAPI:
         self, session: Session, cart_id: str, code: str, on_behalf_of: str | None = None
     ) -> dict:
         """Put a discount code on a cart. Staff applying a code for a customer pass the
-        customer's account as ``on_behalf_of``; the event log records who applied it."""
+        customer's account as ``on_behalf_of``: the code is checked for that account, and the
+        event log records who applied it."""
         self._check(session)
-        account_id = on_behalf_of or session.account_id
-        cart = self.shop.carts.get_cart(cart_id)
-        if cart.account_id != account_id:
-            raise Forbidden(f"cart {cart_id} does not belong to {account_id}")
-        cart = self.shop.carts.apply_code(cart_id, code, applied_by=session.account_id)
+        account_id = auth.acting_account(session, on_behalf_of)
+        cart = self.shop.carts.apply_code(cart_id, code, account_id, applied_by=session.account_id)
         return self._cart_view(cart)
 
     def remove_discount_code(self, session: Session, cart_id: str, code: str) -> dict:

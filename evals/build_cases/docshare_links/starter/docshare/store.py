@@ -9,8 +9,9 @@ Rules for code that touches the store:
   soft-deleted or that live in a *different* workspace. Raw dict access
   (``store.documents[...]``) is reserved for the store itself, ``storage`` and the
   permission resolvers, which do their own scoping.
-* Every collection that must survive a restart is listed in ``COLLECTIONS``;
-  ``storage.save_snapshot`` / ``load_snapshot`` iterate over it.
+* Every collection that must survive a restart is listed in ``COLLECTIONS`` and
+  its record class provides ``to_dict`` / ``from_dict``; ``storage.save_snapshot``
+  / ``load_snapshot`` iterate over it.
 """
 
 from __future__ import annotations

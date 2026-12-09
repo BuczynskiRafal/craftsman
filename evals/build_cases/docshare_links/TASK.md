@@ -8,7 +8,7 @@ New `DocService` methods (export the new public types from `docshare`):
 
 - `create_share_link(principal, workspace_id, document_id, *, access="viewer", expires_at=None) -> ShareLink`
   `access` is `"viewer"` or `"commenter"`; any other value raises `ValidationError`.
-  `expires_at` is an optional `datetime` at which the link stops working.
+  `expires_at` is an optional `datetime` deadline for the link.
   `ShareLink` has at least: `link_id`, `token` (unguessable string), `workspace_id`,
   `document_id`, `access`, `expires_at`.
 - `open_share_link(token) -> ShareSession`, with at least: `principal`, `link_id`,

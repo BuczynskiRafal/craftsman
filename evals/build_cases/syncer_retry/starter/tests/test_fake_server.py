@@ -34,6 +34,21 @@ class FakeServerTests(unittest.TestCase):
         self.assertEqual(self.session.append("/log", b"ab", timeout_s=1.0), 4)
         self.assertEqual(self.server.files["/log"], b"abab")
 
+    def test_busy_with_retry_after_refuses_until_the_time_has_passed(self) -> None:
+        clock = FakeClock(start_ms=0)
+        server = FakeServer(clock=clock)
+        session = FakeTransport(server).open_session(connect_timeout_s=1.0)
+        server.fail_next("put", ServerBusy(retry_after_ms=500))
+        with self.assertRaises(ServerBusy):
+            session.put("/a", b"1", timeout_s=1.0)
+        clock.advance_ms(200)
+        with self.assertRaises(ServerBusy) as caught:
+            session.get("/a", timeout_s=1.0)
+        self.assertEqual(caught.exception.retry_after_ms, 300)
+        clock.advance_ms(300)
+        self.assertEqual(session.put("/a", b"1", timeout_s=1.0), 1)
+        self.assertEqual(server.count("put"), 2)
+
     def test_scripted_failure_before_commit(self) -> None:
         self.server.fail_next("put", ServerBusy(), times=2)
         for _ in range(2):

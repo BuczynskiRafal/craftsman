@@ -3,9 +3,9 @@
 Every function builds a balanced entry, posts it (``Ledger.post`` raises on any problem) and
 returns it. Callers save the store only after the entry is posted. Amounts are cents.
 
-Invoices are booked line by line: each line credits its revenue account and, when it is taxable,
-the tax on its share of the invoice (after discount) is credited to the region's tax account.
-Credit notes reverse exactly that, for the lines they credit.
+Invoices are booked line by line: each line credits its revenue account and its share of the
+invoice's tax (``Invoice.line_taxes``) to the region's tax account. Credit notes reverse exactly
+that, for the lines they credit.
 """
 
 from __future__ import annotations
@@ -30,11 +30,6 @@ def revenue_account(line: InvoiceLine) -> str:
     return REVENUE_ACCOUNTS.get(line.kind, "revenue:other")
 
 
-def line_tax(invoice: Invoice, net: int) -> int:
-    """The tax booked for one invoice line whose amount after discount is ``net``."""
-    return tax.tax_on(net, invoice.tax_rate)
-
-
 def _post(
     ledger: gl.Ledger, ids: IdGenerator, on: dt.date, memo: str, legs: list[gl.Leg], ref: str
 ) -> gl.Entry | None:
@@ -51,10 +46,9 @@ def invoice_legs(invoice: Invoice) -> list[gl.Leg]:
     legs = [gl.debit(gl.RECEIVABLE, invoice.total)]
     if invoice.discount:
         legs.append(gl.debit(gl.DISCOUNTS, invoice.discount))
-    for line, net in zip(invoice.lines, invoice.line_nets()):
+    for line, line_tax in zip(invoice.lines, invoice.line_taxes()):
         legs.append(gl.credit(revenue_account(line), line.amount))
-        if line.taxable:
-            legs.append(gl.credit(tax_account, line_tax(invoice, net)))
+        legs.append(gl.credit(tax_account, line_tax))
     return legs
 
 

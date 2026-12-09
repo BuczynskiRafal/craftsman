@@ -72,11 +72,29 @@ class ExtractTests(unittest.TestCase):
     def test_parent_references_are_refused(self):
         tar = make_tar(os.path.join(self.tmp, "bad.tar.gz"), {"../escape.txt": b"x"})
         with self.assertRaises(ArtifactError):
-            archives.extract(tar, self.dest)
+            archives.inspect(tar)
         zf = make_zip(os.path.join(self.tmp, "bad.zip"), {"a/../../escape.txt": b"x"})
         with self.assertRaises(ArtifactError):
-            archives.extract(zf, self.dest)
-        self.assertFalse(os.path.exists(os.path.join(self.tmp, "escape.txt")))
+            archives.inspect(zf)
+
+    def test_absolute_names_are_refused(self):
+        tar = make_tar(os.path.join(self.tmp, "abs.tar"), {"/tmp/escape.txt": b"x"}, mode="w")
+        with self.assertRaises(ArtifactError):
+            archives.inspect(tar)
+
+    def test_inspect_refuses_links(self):
+        link = tarfile.TarInfo("app-1.0/current")
+        link.type = tarfile.SYMTYPE
+        link.linkname = "/etc"
+        path = make_tar(os.path.join(self.tmp, "link.tar.gz"), {}, extra=[link])
+        with self.assertRaises(ArtifactError):
+            archives.inspect(path)
+
+    def test_creates_the_release_directory(self):
+        path = make_tar(os.path.join(self.tmp, "app.tgz"), FILES)
+        dest = os.path.join(self.tmp, "releases", "20260101000000")
+        archives.extract(path, dest, strip_components=1)
+        self.assertTrue(os.path.isfile(os.path.join(dest, "app.py")))
 
     def test_links_are_refused(self):
         link = tarfile.TarInfo("app-1.0/current")

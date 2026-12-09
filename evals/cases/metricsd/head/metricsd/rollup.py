@@ -32,6 +32,11 @@ class RollupRow(NamedTuple):
         return self.end - self.start
 
     @property
+    def ts(self) -> int:
+        """The last millisecond the row covers: from then on its values no longer change."""
+        return self.end - 1
+
+    @property
     def avg(self) -> float:
         return self.total / self.count
 
@@ -51,7 +56,7 @@ class RollupRow(NamedTuple):
         raise ValueError(f"unknown rollup statistic {name!r}")
 
 
-def compute_rollup(points: Iterable[Point], width_ms: int) -> List[RollupRow]:
+def compute_rollup(points: Sequence[Point], width_ms: int) -> List[RollupRow]:
     """One row per bucket that has at least one point, oldest first."""
     rows = []
     for start, values in split_into_buckets(points, width_ms):

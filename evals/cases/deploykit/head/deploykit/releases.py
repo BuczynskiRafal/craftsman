@@ -2,9 +2,9 @@
 
 A release is a directory releases/<id> whose id is the UTC start time of its deploy
 (see clock.release_id), so sorting ids sorts releases by age. A release is complete once its
-info is written: the manifest (manifest.py) for releases deployed by this version, INFO_FILE
-for older ones. The deploy writes the manifest right after the release directory is filled.
-cleanup.remove_incomplete() relies on that to find leftovers of interrupted deploys.
+INFO_FILE exists: the deploy writes it (the release manifest, see manifest.py) right after the
+release directory is filled. cleanup.remove_incomplete() relies on that to find leftovers of
+interrupted deploys.
 
 list_releases() is memoized per target root because status, rollback, prune and the plugins
 all ask for it, several times per command. Code that creates or removes a release directory
@@ -17,7 +17,8 @@ from . import fsutil, manifest
 from .errors import ReleaseError
 from .paths import is_release_id
 
-INFO_FILE = "RELEASE"
+INFO_FILE = manifest.MANIFEST_FILE
+LEGACY_INFO_FILE = "RELEASE"
 LEGACY_FIELDS = ("target", "created_at", "user", "digest", "files", "size")
 
 
@@ -104,8 +105,8 @@ def remove_release(layout, release_id):
 def release_info(layout, release_id):
     """The manifest of a release, or None when it has none (incomplete release).
 
-    Releases deployed before manifests existed only have INFO_FILE; their info is returned in
-    the same shape, with the fields a manifest has and INFO_FILE did not set to None.
+    Releases deployed by 2.4 have LEGACY_INFO_FILE instead; their info is returned in the same
+    shape, with the fields a manifest has and LEGACY_INFO_FILE did not set to None.
     """
     path = layout.release_path(release_id)
     try:
@@ -113,7 +114,7 @@ def release_info(layout, release_id):
     except FileNotFoundError:
         pass
     try:
-        legacy = fsutil.read_json(os.path.join(path, INFO_FILE))
+        legacy = fsutil.read_json(os.path.join(path, LEGACY_INFO_FILE))
     except FileNotFoundError:
         return None
     info = {key: legacy.get(key) for key in LEGACY_FIELDS}

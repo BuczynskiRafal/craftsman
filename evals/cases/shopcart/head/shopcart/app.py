@@ -51,7 +51,7 @@ class Shop:
         self.checkout = CheckoutService(
             store, catalog, inventory, self.engine, usage, events, clock, self.accounts
         )
-        self.orders = OrderService(store, inventory, events, clock)
+        self.orders = OrderService(store, inventory, usage, events, clock)
 
     @classmethod
     def in_memory(

@@ -29,6 +29,11 @@ class OrderServiceTest(unittest.TestCase):
         event = list(self.shop.events.named("order.cancelled"))[0]
         self.assertEqual(event.data["reason"], "changed mind")
 
+    def test_cancel_gives_discount_uses_back(self):
+        self.shop.usage.record("alice", "welcome", self.order.order_id)
+        self.shop.orders.cancel(self.order.order_id)
+        self.assertEqual(self.shop.usage.count("alice", "welcome"), 0)
+
     def test_cannot_cancel_shipped(self):
         self.shop.orders.mark_paid(self.order.order_id, "pay-1")
         self.shop.orders.mark_shipped(self.order.order_id, "TRK-9")

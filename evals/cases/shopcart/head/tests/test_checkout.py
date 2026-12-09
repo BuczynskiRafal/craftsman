@@ -46,7 +46,7 @@ class CheckoutTest(unittest.TestCase):
         self.assertEqual(order.discount_cents, 510)
         entries = self.shop.usage.entries_for("alice")
         self.assertEqual(len(entries), 1)
-        self.assertEqual(entries[0]["order_id"], order.order_id)
+        self.assertEqual(entries[0]["rule_id"], "welcome")
 
     def test_strict_discount(self):
         self.add("TEA-01", 1)

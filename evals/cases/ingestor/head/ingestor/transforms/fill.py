@@ -24,7 +24,7 @@ class FillDefaultTransform(Transform):
             raise TransformError("fill_default: 'defaults' must not be empty")
 
     def process(self, record: dict) -> dict:
-        todo = [name for name in self.defaults if not rec.get_path(record, name)]
+        todo = [name for name in self.defaults if rec.is_missing(rec.get_path(record, name))]
         if not todo:
             return record
         new = rec.copy_record(record)

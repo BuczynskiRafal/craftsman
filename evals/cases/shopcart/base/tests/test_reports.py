@@ -7,7 +7,7 @@ from shopcart.events import Event
 def placed(seq, order_id, user, total, at="2026-03-02T10:00:00Z", items=None, cart_id=None):
     data = {"order_id": order_id, "total_cents": total, "items": items or {}, "cart_id": cart_id}
     if user is not None:
-        data["user_id"] = user
+        data["customer"] = user
     return Event(seq, "order.placed", at, data)
 
 
@@ -17,7 +17,7 @@ class ReportsTest(unittest.TestCase):
             placed(1, "ord-1", "alice", 1000, items={"TEA-01": 2}),
             placed(2, "ord-2", "bob", 5000, at="2026-03-03T08:00:00Z", items={"TEA-01": 1, "POT-01": 1}),
             placed(3, "ord-3", "alice", 700, items={"MUG-RED": 3}),
-            Event(4, "order.cancelled", "2026-03-03T09:00:00Z", {"order_id": "ord-3", "user_id": "alice"}),
+            Event(4, "order.cancelled", "2026-03-03T09:00:00Z", {"order_id": "ord-3", "customer": "alice"}),
             placed(5, "ord-4", None, 300),
         ]
 

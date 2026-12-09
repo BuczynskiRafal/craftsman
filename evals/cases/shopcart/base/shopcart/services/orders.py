@@ -27,14 +27,14 @@ class OrderService:
         order = self.store.load_order(order_id)
         order.transition("paid", iso(self.clock.now()), note=reference)
         self.store.save_order(order)
-        self.events.append("order.paid", order_id=order.order_id, user_id=order.user_id, reference=reference)
+        self.events.append("order.paid", order_id=order.order_id, customer=order.user_id, reference=reference)
         return order
 
     def mark_shipped(self, order_id: str, tracking: str) -> Order:
         order = self.store.load_order(order_id)
         order.transition("shipped", iso(self.clock.now()), note=tracking)
         self.store.save_order(order)
-        self.events.append("order.shipped", order_id=order.order_id, user_id=order.user_id, tracking=tracking)
+        self.events.append("order.shipped", order_id=order.order_id, customer=order.user_id, tracking=tracking)
         return order
 
     def cancel(self, order_id: str, reason: str = "") -> Order:
@@ -46,7 +46,7 @@ class OrderService:
         self.events.append(
             "order.cancelled",
             order_id=order.order_id,
-            user_id=order.user_id,
+            customer=order.user_id,
             total_cents=order.total_cents,
             reason=reason,
         )

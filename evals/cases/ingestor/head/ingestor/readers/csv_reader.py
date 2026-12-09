@@ -32,7 +32,7 @@ def iter_csv(
     """Yield the records of an open CSV file with a header line (all values are strings).
 
     A row with more or fewer cells than the header is malformed. Completely empty lines are
-    ignored. ``cursor.lineno`` is kept at the physical line number of the last line read.
+    ignored. ``cursor.position`` follows the reader.
     """
     options = options or ReaderOptions()
     cursor = cursor if cursor is not None else Cursor()
@@ -41,7 +41,7 @@ def iter_csv(
         first = next(reader, None)
     except (csv.Error, UnicodeDecodeError) as exc:
         raise ReaderError(str(exc), path=path, line=1) from None
-    cursor.lineno = reader.line_num
+    cursor.position = reader.line_num
     if first is None:
         return
     names = _header(first, options, path)
@@ -50,7 +50,7 @@ def iter_csv(
             row = next(reader, None)
         except (csv.Error, UnicodeDecodeError) as exc:
             raise ReaderError(str(exc), path=path, line=reader.line_num) from None
-        cursor.lineno = reader.line_num
+        cursor.position = reader.line_num
         if row is None:
             break
         if not row:

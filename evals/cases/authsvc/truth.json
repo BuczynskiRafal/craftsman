@@ -246,8 +246,8 @@
       "locations": [
         {
           "file": "authsvc/search.py",
-          "start": 115,
-          "end": 115,
+          "start": 117,
+          "end": 117,
           "anchor": "where = f\"WHERE {' AND '.join(clauses)}\" if clauses else \"\""
         }
       ]

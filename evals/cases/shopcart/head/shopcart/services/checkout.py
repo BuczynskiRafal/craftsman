@@ -11,6 +11,7 @@ import threading
 
 from shopcart import pricing
 from shopcart.accounts import AccountDirectory
+from shopcart.cart import Cart
 from shopcart.catalog import Catalog
 from shopcart.clock import Clock, iso
 from shopcart.discounts.engine import DiscountEngine
@@ -91,7 +92,7 @@ class CheckoutService:
             self.inventory.release(cart.cart_id)
             raise
         self.inventory.commit(cart.cart_id)
-        self._count_uses(order, quote)
+        self._count_uses(cart, quote)
         self.events.append(
             "order.placed",
             order_id=order.order_id,
@@ -103,7 +104,8 @@ class CheckoutService:
         )
         return order
 
-    def _count_uses(self, order: Order, quote: pricing.Quote) -> None:
-        """One use per discount rule of the order, for the per-account limits."""
+    def _count_uses(self, cart: Cart, quote: pricing.Quote) -> None:
+        """One use per discount rule of the quote, for the per-account limits. A cart is checked
+        out once, so the cart id is the reference of its uses."""
         for applied in quote.discounts:
-            self.usage.record(order.account_id, applied.code or applied.rule_id, order.order_id)
+            self.usage.record(cart.account_id, applied.rule_id, cart.cart_id)

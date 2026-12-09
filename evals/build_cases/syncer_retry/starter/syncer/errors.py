@@ -1,23 +1,19 @@
 """Error hierarchy for the sync client.
 
 Everything this package raises derives from ``SyncError``. Failures reported by a transport are
-``TransportError`` subclasses and carry three class-level facts that callers must use instead of
-guessing from the class name or the status family:
+``TransportError`` subclasses. Each class sets three class-level flags:
 
 ``retryable``
-    Sending the same request again later may succeed. This is decided per class, not per status
-    family: ``StorageFull`` is a 5xx answer but it is permanent (the account is out of space and
-    nothing changes by waiting), while ``ServerBusy`` is a 5xx answer that is transient.
+    Sending the same request again later may succeed.
 ``breaks_session``
-    The session that raised the error is dead. Release it with ``pool.release(session,
-    discard=True)`` and acquire a new one; every further call on the dead session fails.
+    The session that raised the error is dead; every further call on it fails.
 ``outcome_unknown``
-    The request may or may not have been applied on the server (the answer was lost). Only an
-    operation whose ``idempotent`` flag is set (see ``operations.py``) may be sent again after
-    such an error; resending anything else can apply it twice.
+    The request may or may not have been applied on the server (the answer was lost).
+
+The flags are set per class; subclasses override what their parent says.
 
 Errors that are not transport errors (``ValidationError``, ``ConfigError``) are bugs in the input
-or the configuration and are never worth resending.
+or the configuration.
 """
 
 from __future__ import annotations
@@ -107,7 +103,7 @@ class StorageFull(ServerError):
 
 
 class ClientError(TransportError):
-    """4xx answers: the request itself is wrong. Never retryable."""
+    """4xx answers: the server rejected the request."""
 
     code = "client_error"
     status = 400
@@ -133,6 +129,14 @@ class Conflict(ClientError):
 class PayloadTooLarge(ClientError):
     code = "payload_too_large"
     status = 413
+
+
+class TooManyRequests(ClientError):
+    """429: the account is over its request rate; the request was not processed."""
+
+    code = "rate_limited"
+    status = 429
+    retryable = True
 
 
 def is_retryable(exc: BaseException) -> bool:

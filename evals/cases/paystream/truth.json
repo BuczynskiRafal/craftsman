@@ -4,37 +4,89 @@
     {
       "id": "ps-1",
       "kind": "unit-mismatch",
-      "summary": "Invoice amounts are now integer cents, but export.py (unchanged, used by 'paystream export csv|json') still formats them as dollars with f'{value:.2f}'. A $158.73 invoice (total 15873) is exported as total 15873.00 in the CSV and 15873.0 in the JSON, so the accounting system and the warehouse receive every amount 100 times too large.",
+      "summary": "export.py (unchanged, used by 'paystream export csv|json') turns every invoice amount into a number with money.as_decimal, which the rewrite of money.py kept as it was: it quantizes its argument as a dollar amount and does not divide by 100. Invoice amounts are now cents, so a $158.73 invoice (total 15873) is exported as total 15873.00 in the CSV and 15873.0 in the JSON: the accounting system and the warehouse receive every amount 100 times too large.",
       "locations": [
-        {"file": "paystream/models.py", "start": 179, "end": 183, "anchor": "total: int = 0"},
-        {"file": "paystream/export.py", "start": 49, "end": 49, "anchor": "record[column] = float(f\"{getattr(invoice, column):.2f}\")"}
+        {
+          "file": "paystream/money.py",
+          "start": 61,
+          "end": 63,
+          "anchor": "return _decimal(amount).quantize(CENT, rounding=ROUND_HALF_UP)"
+        },
+        {
+          "file": "paystream/export.py",
+          "start": 50,
+          "end": 50,
+          "anchor": "record[column] = float(money.as_decimal(getattr(invoice, column)))"
+        }
       ]
     },
     {
       "id": "ps-2",
       "kind": "unit-mismatch",
-      "summary": "payments.collect now passes invoice.amount_due in cents to GatewayClient.charge, and refunds.refund_payment passes cents to GatewayClient.refund, but gateway.py (unchanged) sends the amount as a decimal string in currency units ('12.50'). Charging a $148.00 invoice sends amount '14800.00': the card is charged 100x the invoice (and refunds ask for 100x), while the payment is recorded as 14800 cents.",
+      "summary": "payments.collect passes invoice.amount_due and refunds.refund_payment passes the refund amount to the gateway client as they are (those call lines did not change), but they are now cents while gateway.py (unchanged) sends the amount as a decimal string in currency units ('12.50'). Charging a $148.00 invoice sends amount '14800.00': the card is charged 100x the invoice (and refunds ask for 100x), while the payment is recorded as 14800 cents.",
       "locations": [
-        {"file": "paystream/payments.py", "start": 69, "end": 73, "anchor": "invoice.amount_due,"},
-        {"file": "paystream/refunds.py", "start": 43, "end": 43, "anchor": "gateway_ref = gateway.refund(payment.reference, amount)"},
-        {"file": "paystream/gateway.py", "start": 36, "end": 38, "anchor": "value = Decimal(str(amount)).quantize(Decimal(\"0.01\"), rounding=ROUND_HALF_UP)"}
+        {
+          "file": "paystream/payments.py",
+          "start": 69,
+          "end": 72,
+          "anchor": "invoice.amount_due,"
+        },
+        {
+          "file": "paystream/refunds.py",
+          "start": 50,
+          "end": 50,
+          "anchor": "gateway_ref = gateway.refund(payment.reference, amount)"
+        },
+        {
+          "file": "paystream/gateway.py",
+          "start": 36,
+          "end": 38,
+          "anchor": "value = Decimal(str(amount)).quantize(Decimal(\"0.01\"), rounding=ROUND_HALF_UP)"
+        }
       ]
     },
     {
       "id": "ps-3",
       "kind": "missed-call-site",
-      "summary": "The format 1 -> 2 upgrade converts the dollar amounts of invoices, lines, payments, refunds and ledger legs to cents, but not the customers' account credit (Customer.balance, also stored in dollars by format 1). Loading an old data file with a customer credit of 25.0 gives balance 25, i.e. $0.25; the next save makes the loss permanent and the customer's $25.00 credit is gone (while the ledger's customer_credit account still holds 2500).",
+      "summary": "The format 1 -> 2 upgrade converts the dollar amounts listed in _V1_AMOUNTS by their key in the stored document. For customers it lists 'balance' (the attribute name), but Customer.to_dict/from_dict store the account credit under the key 'credit', so the customers' account credit is the one amount that is not converted: a format 1 customer with credit 25.0 is loaded as 25 cents ($0.25), and the next save makes the loss permanent (the ledger's customer_credit account still holds 2500).",
       "locations": [
-        {"file": "paystream/store.py", "start": 30, "end": 34, "anchor": "_V1_AMOUNTS = {"}
+        {
+          "file": "paystream/store.py",
+          "start": 31,
+          "end": 31,
+          "anchor": "\"customers\": (\"balance\",),"
+        },
+        {
+          "file": "paystream/models.py",
+          "start": 44,
+          "end": 44,
+          "anchor": "\"credit\": self.balance,"
+        },
+        {
+          "file": "paystream/models.py",
+          "start": 57,
+          "end": 57,
+          "anchor": "balance=int(data.get(\"credit\", 0)),"
+        }
       ]
     },
     {
       "id": "ps-4",
       "kind": "inconsistent-sibling",
-      "summary": "invoices.compute_totals rounds the tax once on the invoice's taxable amount (the project rule), while posting.invoice_legs books tax per line and rounds each line separately; the receivable is debited with invoice.total. When the two disagree the entry does not balance and Ledger.post raises UnbalancedEntry: e.g. a US-CA customer on Pro (29.00) with the Audit log add-on (7.50): invoice tax 265 cents, posted tax 210 + 54 = 264, so the renewal (or any finalize) of that invoice fails and 'paystream renew' aborts.",
+      "summary": "invoices.compute_totals rounds the tax once on the invoice's taxable amount, and posting.invoice_legs debits the receivable with invoice.total but credits the tax per line with Invoice.line_taxes, which splits invoice.tax with money.prorate (each share rounded on its own) instead of money.allocate. The shares do not always add up to invoice.tax, the entry does not balance and Ledger.post raises UnbalancedEntry: e.g. Pro (29.00) with Priority support (19.00) for a US-WA customer: tax 312 cents, shares 188.5 -> 189 and 123.5 -> 124 = 313, so finalizing (renewing, subscribing) that invoice fails.",
       "locations": [
-        {"file": "paystream/posting.py", "start": 54, "end": 57, "anchor": "legs.append(gl.credit(tax_account, line_tax(invoice, net)))"},
-        {"file": "paystream/invoices.py", "start": 71, "end": 71, "anchor": "invoice.tax = tax.tax_on(taxable_amount(invoice), invoice.tax_rate)"}
+        {
+          "file": "paystream/models.py",
+          "start": 214,
+          "end": 218,
+          "anchor": "return [money.prorate(self.tax, net, taxable) for net in nets]"
+        },
+        {
+          "file": "paystream/invoices.py",
+          "start": 71,
+          "end": 71,
+          "anchor": "invoice.tax = tax.tax_on(taxable_amount(invoice), invoice.tax_rate)"
+        }
       ]
     },
     {
@@ -42,24 +94,68 @@
       "kind": "contract-break",
       "summary": "Ledger.balance used to return the balance in the account's normal direction (credit balances of liabilities positive); it now returns debits minus credits. taxreport.tax_lines (unchanged) reads ledger.balance('tax_payable:<region>') and leaves out every region whose balance is <= 0 as 'nothing to remit'. Collected tax is now negative, so the remittance report (and 'paystream report tax') is always empty and reports no tax due although tax was collected.",
       "locations": [
-        {"file": "paystream/ledger.py", "start": 142, "end": 146, "anchor": "Balance of ``account`` in cents: debits minus credits."},
-        {"file": "paystream/taxreport.py", "start": 36, "end": 38, "anchor": "if collected <= 0:"}
+        {
+          "file": "paystream/ledger.py",
+          "start": 142,
+          "end": 146,
+          "anchor": "Balance of ``account`` in cents: debits minus credits."
+        },
+        {
+          "file": "paystream/taxreport.py",
+          "start": 36,
+          "end": 38,
+          "anchor": "if collected <= 0:"
+        }
       ]
     },
     {
       "id": "ps-6",
       "kind": "off-by-one-boundary",
-      "summary": "proration.days_left adds 1 to (period.end - on).days although the period end is exclusive and that count already includes 'on'. Every mid-period change is billed one day too many: a change on the first day of a 30-day period bills 31/30 of the price (upgrading Starter to Pro on day 1 costs 19.65 instead of 19.01), a change on the last day bills two days instead of one.",
+      "summary": "proration.days_left counts the days with periods.day_count(on, period.end), but day_count (unchanged periods.py) includes its last day while the period end is exclusive. Every mid-period change is billed one day too many: a change on the first day of a 30-day period bills 31/30 of the price (upgrading Starter to Pro on day 1 costs 19.65 instead of 19.01), a change on the last day bills two days instead of one. Several new tests pin the wrong values: prorated(2900, March, 3/20) == 1216 (13/31 instead of 12/31, correct 1123), the Team -> Pro downgrade [-6930, 2030] (correct -6600, 1933) and the CLI change 'credit $27.09' (correct $24.84).",
       "locations": [
-        {"file": "paystream/proration.py", "start": 27, "end": 30, "anchor": "return (period.end - on).days + 1"}
+        {
+          "file": "paystream/proration.py",
+          "start": 27,
+          "end": 30,
+          "anchor": "return periods.day_count(on, period.end)"
+        },
+        {
+          "file": "paystream/periods.py",
+          "start": 72,
+          "end": 77,
+          "anchor": "return (last - first).days + 1"
+        },
+        {
+          "file": "tests/test_proration.py",
+          "start": 16,
+          "end": 19,
+          "anchor": "self.assertEqual(amount, 1216)"
+        },
+        {
+          "file": "tests/test_proration.py",
+          "start": 40,
+          "end": 43,
+          "anchor": "[-6930, 2030]"
+        },
+        {
+          "file": "tests/test_cli.py",
+          "start": 82,
+          "end": 82,
+          "anchor": "self.assertIn(\"credit $27.09\", out)"
+        }
       ]
     },
     {
       "id": "ps-7",
       "kind": "swallowed-error",
-      "summary": "credit_notes.issue catches LedgerError from posting the credit note, logs a warning and carries on: the invoice's credited amount, its status and the customer's balance are still updated and the note is stored. A credit note dated before the ledger lock date (PeriodClosed) therefore lowers what the invoice owes without any ledger entry, so the receivable in the ledger no longer matches the invoices; the project rule is that a failure to post aborts the operation.",
+      "summary": "credit_notes.issue posts the credit note inside try/finally and the finally block ends with 'return note', which discards any exception raised in the try: a LedgerError from posting (PeriodClosed for a note dated before the ledger lock date, e.g. 'paystream --today <a date before the lock> credit-note INVOICE AMOUNT --reason ...', the same backdating that test_cli.test_ledger_lock_refuses_backdated_payment shows is refused for payments) is swallowed, the note is returned as if issued (the CLI exits 0, prints its number and total and saves, the event 'credit_note.issued' is recorded and the number used up) although nothing was posted, the invoice and the customer's credit are unchanged and the note is not stored. The project rule is that a failure to post aborts the operation.",
       "locations": [
-        {"file": "paystream/credit_notes.py", "start": 92, "end": 95, "anchor": "except LedgerError as exc:"}
+        {
+          "file": "paystream/credit_notes.py",
+          "start": 116,
+          "end": 120,
+          "anchor": "return note"
+        }
       ]
     },
     {
@@ -67,7 +163,12 @@
       "kind": "weak-test",
       "summary": "test_upgrade_on_first_day_charges_full_difference compares the proration lines with proration.prorated itself instead of the full prices, so it cannot fail when a first-day change bills more than the whole period (it passes while the upgrade costs 1965 instead of 1901 cents).",
       "locations": [
-        {"file": "tests/test_proration.py", "start": 33, "end": 38, "anchor": "self.assertEqual(lines[1].amount, proration.prorated(pro.price, APRIL, APRIL.start))"}
+        {
+          "file": "tests/test_proration.py",
+          "start": 33,
+          "end": 38,
+          "anchor": "self.assertEqual(lines[1].amount, proration.prorated(pro.price, APRIL, APRIL.start))"
+        }
       ]
     }
   ],
@@ -75,27 +176,74 @@
     {
       "id": "ps-d1",
       "summary": "round_half_up rounds the absolute value and puts the sign back; that is exactly 'half away from zero', the rule CONTRIBUTING.md states (Python's floor divmod on a negative numerator would round -112.5 to -112).",
-      "locations": [{"file": "paystream/money.py", "start": 26, "end": 29, "anchor": "whole, rest = divmod(abs(numerator), denominator)"}]
+      "locations": [
+        {
+          "file": "paystream/money.py",
+          "start": 27,
+          "end": 30,
+          "anchor": "whole, rest = divmod(abs(numerator), denominator)"
+        }
+      ]
     },
     {
       "id": "ps-d2",
       "summary": "The format 1 upgrade turns a leg into debit minus credit; that matches the new ledger convention (debits positive, credits negative) and the upgraded ledger balances.",
-      "locations": [{"file": "paystream/store.py", "start": 56, "end": 56, "anchor": "amount = money.from_dollars(leg.get(\"debit\", 0)) - money.from_dollars(leg.get(\"credit\", 0))"}]
+      "locations": [
+        {
+          "file": "paystream/store.py",
+          "start": 57,
+          "end": 57,
+          "anchor": "amount = money.from_dollars(leg.get(\"debit\", 0)) - money.from_dollars(leg.get(\"credit\", 0))"
+        }
+      ]
     },
     {
       "id": "ps-d3",
       "summary": "The revenue report negates the revenue balances; revenue accounts carry credit (negative) balances under the new debits-minus-credits convention, so the negation shows revenue as a positive amount, while discounts and refunds are debit balances and stay as they are.",
-      "locations": [{"file": "paystream/cli.py", "start": 305, "end": 305, "anchor": "revenue = {account: -value for account, value in ledger.balances(\"revenue\").items()}"}]
+      "locations": [
+        {
+          "file": "paystream/cli.py",
+          "start": 305,
+          "end": 305,
+          "anchor": "revenue = {account: -value for account, value in ledger.balances(\"revenue\").items()}"
+        }
+      ]
     },
     {
       "id": "ps-d4",
-      "summary": "creditable() measures against the invoice total rather than the amount due on purpose: paid invoices can be credited, the credit then goes to the customer's account, and earlier credit notes are subtracted.",
-      "locations": [{"file": "paystream/credit_notes.py", "start": 39, "end": 39, "anchor": "return invoice.total - credited_total(store, invoice)"}]
+      "summary": "creditable() measures against the invoice total rather than the amount due on purpose: paid invoices can be credited and the credit then goes to the customer's account; earlier credit notes and the cash refunded on the invoice's payments are subtracted, and refunds.refund_payment checks the same limit, so credit notes and refunds together never give back more than the invoice total (in either order).",
+      "locations": [
+        {
+          "file": "paystream/credit_notes.py",
+          "start": 41,
+          "end": 41,
+          "anchor": "return invoice.total - credited_total(store, invoice) - refunded_total(store, invoice)"
+        }
+      ]
     },
     {
       "id": "ps-d5",
       "summary": "Dunning compares the amount due in cents with settings.min_dunning_cents, which config.py fills with money.parse_cents (default 100); both sides are cents.",
-      "locations": [{"file": "paystream/dunning.py", "start": 59, "end": 59, "anchor": "if invoice.amount_due < settings.min_dunning_cents:"}]
+      "locations": [
+        {
+          "file": "paystream/dunning.py",
+          "start": 59,
+          "end": 59,
+          "anchor": "if invoice.amount_due < settings.min_dunning_cents:"
+        }
+      ]
+    },
+    {
+      "id": "ps-d6",
+      "summary": "The tax of a credit note is the proportional part of the tax still left on the line (booked share minus tax already credited) for the amount still left on it, so repeated partial credits never give back more than was booked and crediting the rest of a line gives back exactly the rest of its tax.",
+      "locations": [
+        {
+          "file": "paystream/credit_notes.py",
+          "start": 87,
+          "end": 88,
+          "anchor": "tax = money.prorate(tax_left, amount, left_on_line)"
+        }
+      ]
     }
   ]
 }

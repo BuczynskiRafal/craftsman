@@ -100,6 +100,13 @@ class ValidateStreamTest(unittest.TestCase):
         self.assertEqual([r["id"] for r in out], [8])
         self.assertEqual(len(rejects), 2)
 
+    def test_unique_values_of_a_generator(self):
+        rejects = []
+        records = ({"id": value} for value in ("7", "8", "7", "9"))
+        out = list(validate_stream(records, SCHEMA, on_reject=rejects.append))
+        self.assertEqual([r["id"] for r in out], [8, 9])
+        self.assertEqual([r.index for r in rejects], [0, 2])
+
     def test_fail_mode(self):
         with self.assertRaises(ValidationError):
             list(validate_stream([{"id": "x"}], SCHEMA, on_invalid="fail"))

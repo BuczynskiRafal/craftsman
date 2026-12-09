@@ -3,6 +3,7 @@
 Roles are ordered: ``viewer`` < ``editor`` < ``admin`` < ``owner``.
 
 * ``viewer`` reads what is visible to it in the workspace; a grant gives it at most ``read``.
+  Documents it owns (for example from before a demotion) keep the ``owner`` level.
 * ``editor`` also creates documents; grants apply as given.
 * ``admin`` manages members (up to ``admin``) and settings and has ``owner`` access to every
   document of the workspace.

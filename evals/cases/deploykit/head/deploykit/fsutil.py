@@ -46,6 +46,21 @@ def read_json(path):
         return json.load(fh)
 
 
+def update_json(path, **changes):
+    """Set ``changes`` in the JSON object stored at ``path``; return the updated object.
+
+    The file must exist (FileNotFoundError otherwise); it keeps its inode and permissions.
+    """
+    with open(path, "r+", encoding="utf-8") as fh:
+        data = json.load(fh)
+        data.update(changes)
+        fh.seek(0)
+        json.dump(data, fh, indent=2, sort_keys=True)
+        fh.write("\n")
+        fh.truncate()
+    return data
+
+
 def atomic_symlink(target, link):
     """Point ``link`` at ``target``, replacing an existing link in one rename."""
     directory = os.path.dirname(os.path.abspath(link))

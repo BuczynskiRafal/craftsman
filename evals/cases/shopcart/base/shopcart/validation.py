@@ -57,6 +57,21 @@ def require_region(region: str) -> str:
     return value
 
 
+def optional_count(value: int | str | None, what: str) -> int | None:
+    """A count that may be left out: None when it is missing (None, or an empty value from the
+    command line), otherwise a whole number of at least 0."""
+    if not value:
+        return None
+    if isinstance(value, str):
+        try:
+            value = int(value.strip(), 10)
+        except ValueError:
+            raise ValidationError(f"{what} must be a whole number: {value!r}") from None
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ValidationError(f"{what} must be a whole number of at least 0: {value!r}")
+    return value
+
+
 def parse_quantity_text(text: str, *, allow_zero: bool = False) -> int:
     """Parse a quantity typed on the command line."""
     try:

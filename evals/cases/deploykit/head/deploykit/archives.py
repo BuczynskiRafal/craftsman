@@ -55,20 +55,29 @@ def _strip(name, count):
 
 
 def inspect(path):
-    """Count the files of an archive without unpacking it (used by --dry-run)."""
+    """Check an archive and count its files without unpacking it (deploy and --dry-run).
+
+    Every member name must stay inside the directory the archive is unpacked into, and every
+    member must be a regular file or a directory; anything else raises ArtifactError.
+    """
     kind = detect_kind(path)
     files = size = 0
     try:
         if kind == "tar":
             with tarfile.open(path, "r:*") as tf:
                 for member in tf:
+                    _check_name(path, member.name)
+                    if not (member.isfile() or member.isdir()):
+                        raise ArtifactError(f"{path}: member {member.name!r} is not a regular file or directory")
                     if member.isfile():
                         files += 1
                         size += member.size
         else:
             with zipfile.ZipFile(path) as zf:
                 for info in zf.infolist():
+                    _check_name(path, info.filename)
                     if not info.is_dir():
+                        _check_zip_type(path, info)
                         files += 1
                         size += info.file_size
     except (OSError, tarfile.TarError, zipfile.BadZipFile) as exc:
@@ -76,13 +85,27 @@ def inspect(path):
     return ArchiveInfo(path, kind, file_digest(path), files, size)
 
 
-def extract(path, dest, strip_components=0):
-    """Unpack the archive at ``path`` into the existing directory ``dest``.
+def _check_name(path, name):
+    try:
+        safe_join("release", name)
+    except ValueError:
+        raise ArtifactError(f"{path}: member {name!r} points outside the release") from None
 
-    Returns the number of files written.
+
+def _check_zip_type(path, info):
+    kind = stat.S_IFMT(info.external_attr >> 16)
+    if kind and kind != stat.S_IFREG:
+        raise ArtifactError(f"{path}: member {info.filename!r} is not a regular file or directory")
+
+
+def extract(path, dest, strip_components=0):
+    """Unpack the archive at ``path`` into the directory ``dest`` (created if needed).
+
+    The archive must have passed inspect(). Returns the number of files written.
     """
     kind = detect_kind(path)
     try:
+        os.makedirs(dest, exist_ok=True)
         if kind == "tar":
             return _extract_tar(path, dest, strip_components)
         return _extract_zip(path, dest, strip_components)
@@ -97,8 +120,6 @@ def _extract_tar(path, dest, strip_components):
             name = _strip(member.name, strip_components)
             if name is None:
                 continue
-            if os.path.normpath(name).startswith(".."):
-                raise ArtifactError(f"{path}: member {member.name!r} points outside the release")
             target = os.path.join(dest, name)
             if member.isdir():
                 os.makedirs(target, exist_ok=True)
@@ -120,16 +141,11 @@ def _extract_zip(path, dest, strip_components):
             name = _strip(info.filename, strip_components)
             if name is None:
                 continue
-            try:
-                target = safe_join(dest, name)
-            except ValueError:
-                raise ArtifactError(f"{path}: member {info.filename!r} points outside the release") from None
+            target = os.path.join(dest, name)
             if info.is_dir():
                 os.makedirs(target, exist_ok=True)
                 continue
-            kind = stat.S_IFMT(info.external_attr >> 16)
-            if kind and kind != stat.S_IFREG:
-                raise ArtifactError(f"{path}: member {info.filename!r} is not a regular file or directory")
+            _check_zip_type(path, info)
             os.makedirs(os.path.dirname(target), exist_ok=True)
             with zf.open(info) as src, open(target, "wb") as out:
                 shutil.copyfileobj(src, out)

@@ -77,6 +77,17 @@ class FsutilTests(unittest.TestCase):
             json.dump([1, 2], fh)
         self.assertEqual(fsutil.read_json(path), [1, 2])
 
+    def test_update_json(self):
+        path = os.path.join(self.tmp, "m.json")
+        fsutil.atomic_write_json(path, {"id": "x", "activated_at": None, "files": 12})
+        data = fsutil.update_json(path, activated_at="2026-01-01T00:00:00Z")
+        self.assertEqual(data, {"id": "x", "activated_at": "2026-01-01T00:00:00Z", "files": 12})
+        self.assertEqual(fsutil.read_json(path), data)
+        fsutil.update_json(path, activated_at=None)
+        self.assertEqual(fsutil.read_json(path)["activated_at"], None)
+        with self.assertRaises(FileNotFoundError):
+            fsutil.update_json(os.path.join(self.tmp, "missing.json"), a=1)
+
 
 if __name__ == "__main__":
     unittest.main()

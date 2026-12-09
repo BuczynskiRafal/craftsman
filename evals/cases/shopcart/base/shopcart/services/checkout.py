@@ -82,7 +82,7 @@ class CheckoutService:
         self.events.append(
             "order.placed",
             order_id=order.order_id,
-            user_id=order.user_id,
+            customer=order.user_id,
             cart_id=cart.cart_id,
             total_cents=order.total_cents,
             items={line.sku: line.quantity for line in order.lines},

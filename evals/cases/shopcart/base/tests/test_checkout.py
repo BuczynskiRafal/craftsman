@@ -24,7 +24,7 @@ class CheckoutTest(unittest.TestCase):
         self.assertEqual(self.shop.carts.get_cart(self.cart.cart_id).status, "checked_out")
         placed = list(self.shop.events.named("order.placed"))
         self.assertEqual(placed[0].data["items"], {"TEA-01": 2, "MUG-RED": 1})
-        self.assertEqual(placed[0].data["user_id"], "alice")
+        self.assertEqual(placed[0].data["customer"], "alice")
 
     def test_coupon_on_order(self):
         self.add("POT-01", 1)

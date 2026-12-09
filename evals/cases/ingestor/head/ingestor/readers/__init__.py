@@ -1,15 +1,14 @@
 """Readers for CSV and JSON-lines input.
 
 :func:`read_records` is the entry point: it detects the format from the file name (or takes it
-explicitly) and yields the records of the file in input order, one at a time. Use
-:class:`RecordSource` when you also need the read position, and :func:`read_csv` or
-:func:`read_jsonl` when you really want the whole file as a list.
+explicitly) and returns the records of the file in input order. :class:`RecordSource` is the
+open file behind it; use it directly when you also need the read position.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Iterator
+from typing import Iterable, Iterator
 
 from .base import FORMATS, Cursor, ReaderOptions, detect_format, open_text
 from .csv_reader import iter_csv, read_csv
@@ -36,9 +35,10 @@ def _closing(source: RecordSource) -> Iterator[dict]:
         yield from source
 
 
-def read_records(path: str | Path, fmt: str | None = None, options: ReaderOptions | None = None) -> Iterator[dict]:
-    """Yield the records of ``path`` in input order; the file is closed when the stream ends.
+def read_records(path: str | Path, fmt: str | None = None, options: ReaderOptions | None = None) -> Iterable[dict]:
+    """Return the records of ``path`` in input order.
 
-    The file is opened immediately, so a missing file raises here and not on the first record.
+    The file is opened right away, so a missing file raises here; it is closed once the records
+    have been read.
     """
     return _closing(RecordSource(path, fmt, options))

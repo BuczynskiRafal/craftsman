@@ -8,6 +8,9 @@ Invariants:
 * at most ``Settings.pool_max_idle`` sessions are kept open while idle; extra ones are closed on
   release. ``close()`` closes every idle session, so after ``SyncClient.close()`` the server sees
   no open session from this client.
+
+The server allows few concurrent sessions per account and counts the open ones; a leaked session
+locks the user out until it times out server-side (incident #188).
 """
 
 from __future__ import annotations

@@ -43,6 +43,11 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(argv[:2], ["/bin/sh", "-c"])
         self.assertEqual(argv[2], "bin/migrate 20260101000000 && bin/warm")
 
+    def test_shell_template_quotes_values(self):
+        values = dict(VALUES, message="it's done; rm -rf /")
+        argv = hookcmds.command_for("bin/notify {message} > note.txt", values)
+        self.assertEqual(argv[2], "bin/notify 'it'\"'\"'s done; rm -rf /' > note.txt")
+
     def test_describe(self):
         self.assertEqual(hookcmds.describe("bin/notify {message}", VALUES), "bin/notify 'Fix totals'")
 
@@ -88,6 +93,15 @@ class RunHooksTests(unittest.TestCase):
         hookcmds.run_hooks("pre_deploy", hooks, VALUES, cwd=self.tmp, env={"DEPLOYKIT_RELEASE": "r9"})
         with open(os.path.join(self.tmp, "env.txt")) as fh:
             self.assertEqual(fh.read(), "r9")
+
+    def test_shell_hook_value_is_one_word(self):
+        values = dict(VALUES, message="x; touch pwned.txt")
+        hooks = [HookCommand("echo {message} > note.txt")]
+        results = hookcmds.run_hooks("post_deploy", hooks, values, cwd=self.tmp, env={})
+        self.assertTrue(results[0].ok)
+        with open(os.path.join(self.tmp, "note.txt")) as fh:
+            self.assertEqual(fh.read(), "x; touch pwned.txt\n")
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "pwned.txt")))
 
     def test_shell_hook(self):
         hooks = [HookCommand("echo {release} > out.txt && echo done >> out.txt")]

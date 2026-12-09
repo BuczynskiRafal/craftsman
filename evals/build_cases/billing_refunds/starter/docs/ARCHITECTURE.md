@@ -14,7 +14,7 @@ mixin per feature (`customers.py`, `invoices.py`, `payments.py`) over shared inf
 | `normalize.py` | input normalisers |
 | `clock.py` | injected clock, month bounds |
 | `audit.py` | audit trail |
-| `reports.py`, `statements.py`, `dunning.py`, `exports.py` | read-only consumers |
+| `reports.py`, `statements.py`, `dunning.py`, `exports.py`, `receipts.py` | read-only consumers |
 
 ## Money
 
@@ -25,7 +25,9 @@ time.
 Splitting an amount into parts is always done with `money.allocate` (largest remainder): the
 parts add up exactly and none is more than a cent away from its exact share. When an amount
 is taken out of the same parts in several pieces over time, each piece is allocated against
-what is still outstanding per part, so the final piece leaves every part at exactly zero.
+what is still outstanding per part, so the final piece leaves every part at exactly zero
+(`receipts.payment_splits` splits payments over an invoice's net and tax parts this way for
+the cash-basis VAT return).
 
 ## Ledger
 

@@ -9,6 +9,10 @@ Failures are scripted with ``fail_next(method, error, times=1, after_commit=Fals
 first and the answer is lost afterwards (the situation ``outcome_unknown`` describes). Errors whose
 ``breaks_session`` is set kill the session that received them, exactly like a real dropped
 connection: later calls on it raise ``ConnectionLost`` without reaching the server.
+
+Like the real server, a ``ServerBusy`` answer that carries ``retry_after_ms`` closes the door for
+that long: until the (fake) clock has moved past it, every request is refused with another
+``ServerBusy`` whose ``retry_after_ms`` is the time still left. This needs a ``clock``.
 """
 
 from __future__ import annotations
@@ -19,7 +23,16 @@ from typing import Callable
 
 from .checksum import sha256_hex
 from .clock import FakeClock, seconds_to_ms
-from .errors import ConnectionLost, Conflict, NotFound, PayloadTooLarge, RequestTimeout, StorageFull, TransportError
+from .errors import (
+    ConnectionLost,
+    Conflict,
+    NotFound,
+    PayloadTooLarge,
+    RequestTimeout,
+    ServerBusy,
+    StorageFull,
+    TransportError,
+)
 from .transport import RemoteStat, Session, Transport
 
 METHODS = ("put", "get", "delete", "move", "append", "stat", "listdir")
@@ -52,6 +65,7 @@ class FakeServer:
         self._max_put = max_put_bytes
         self._max_sessions = max_sessions
         self._scripts: dict[str, deque[_Script]] = {m: deque() for m in METHODS}
+        self._busy_until_ms: int | None = None
 
     # -- test helpers ---------------------------------------------------------------------------
     @property
@@ -80,6 +94,11 @@ class FakeServer:
     # -- request handling -----------------------------------------------------------------------
     def handle(self, method: str, path: str, action: Callable[[], object], timeout_s: float) -> object:
         self.calls.append((method, path))
+        if self._clock is not None and self._busy_until_ms is not None:
+            left = self._busy_until_ms - self._clock.monotonic_ms()
+            if left > 0:
+                raise ServerBusy("busy, retry later", path=path, retry_after_ms=left)
+            self._busy_until_ms = None
         if self._clock is not None and self._latency_ms:
             if self._latency_ms > seconds_to_ms(timeout_s):
                 self._clock.advance_ms(seconds_to_ms(timeout_s))
@@ -87,6 +106,9 @@ class FakeServer:
             self._clock.advance_ms(self._latency_ms)
         script = self._scripts[method].popleft() if self._scripts[method] else None
         if script is not None and not script.after_commit:
+            retry_after_ms = getattr(script.error, "retry_after_ms", None)
+            if self._clock is not None and retry_after_ms:
+                self._busy_until_ms = self._clock.monotonic_ms() + retry_after_ms
             raise script.error
         result = action()
         if script is not None:

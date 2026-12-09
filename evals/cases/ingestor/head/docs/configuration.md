@@ -25,9 +25,9 @@ A pipeline is a JSON file. Relative paths are resolved against the directory of 
 ## Stages
 
 The stages always run in this order; each keeps the order of its input. Records stream through
-the stages one at a time, so memory use does not grow with the size of the input. Two settings
+the stages one at a time, so memory use does not grow with the size of the input. Three settings
 need the whole input before they can pass anything on and therefore hold it in memory:
-`dedup.keep: "last"` and `output.columns: "union"`.
+`unique` schema fields, `dedup.keep: "last"` and `output.columns: "union"`.
 
 1. **read** - `input.format` is guessed from the extension when omitted (`.csv`, `.tsv`,
    `.jsonl`, `.ndjson`, optionally `.gz`). `on_error: "fail"` stops the run at the first malformed
@@ -47,7 +47,8 @@ need the whole input before they can pass anything on and therefore hold it in m
 ## Report
 
 `report.path` receives the run report as JSON; `report.sample` adds the first N output records to
-it. `ingestor run CONFIG --report PATH` overrides the path.
+it. `ingestor run CONFIG --report PATH` overrides the path. The report is also written when the run
+fails; `error` then holds the message.
 
 `report.stages` (on by default, `--no-stages` turns it off) adds per-stage statistics: the records
 each stage passed on, errors, and the time spent in the stage and everything upstream of it, in

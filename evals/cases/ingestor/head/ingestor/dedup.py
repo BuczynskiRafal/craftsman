@@ -3,10 +3,10 @@
 Two records are duplicates when their key fields are equal after
 :func:`ingestor.record.normalize_key`; without key fields, when all their fields are equal.
 
-:class:`Deduplicator` works on streams. ``keep="first"`` (the default) is fully streaming: a
-record is passed on as soon as it is seen for the first time, and only the keys seen so far are
-kept in memory. ``keep="last"`` can only decide once the whole input has been read, so it holds
-one record per key until the input is exhausted.
+:class:`Deduplicator` works on streams. With ``keep="first"`` a record is passed on as soon as it
+is seen for the first time, and only the keys seen so far are kept in memory. ``keep="last"`` can
+only decide once the whole input has been read, so it holds one record per key until the input is
+exhausted.
 """
 
 from __future__ import annotations
@@ -18,6 +18,7 @@ from . import hashing
 from .errors import ConfigError
 
 KEEP = ("first", "last")
+DEFAULT_KEEP = KEEP[0]
 
 
 @dataclass
@@ -38,7 +39,7 @@ class Deduplicator:
     Either way the output is in the order in which each key first appeared.
     """
 
-    def __init__(self, keys: Sequence[str] | None = None, keep: str = "first") -> None:
+    def __init__(self, keys: Sequence[str] | None = None, keep: str = DEFAULT_KEEP) -> None:
         if keep not in KEEP:
             raise ConfigError(f"keep must be one of {KEEP}, not {keep!r}")
         self.keys = tuple(keys or ())
@@ -71,12 +72,14 @@ class Deduplicator:
         yield from chosen.values()
 
 
-def deduplicate(records: Iterable[dict], keys: Sequence[str] | None = None, keep: str = "first") -> Iterator[dict]:
+def deduplicate(records: Iterable[dict], keys: Sequence[str] | None = None, keep: str = DEFAULT_KEEP) -> Iterator[dict]:
     """Return a stream of ``records`` without duplicates (see :class:`Deduplicator`)."""
     return Deduplicator(keys, keep).stream(records)
 
 
-def deduplicate_with_count(records: Iterable[dict], keys: Sequence[str] | None = None, keep: str = "first") -> DedupResult:
+def deduplicate_with_count(
+    records: Iterable[dict], keys: Sequence[str] | None = None, keep: str = DEFAULT_KEEP
+) -> DedupResult:
     """Like :func:`deduplicate` but return a list and how many records were removed."""
     deduplicator = Deduplicator(keys, keep)
     result = list(deduplicator.stream(records))

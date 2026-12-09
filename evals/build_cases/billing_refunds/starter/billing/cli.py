@@ -7,8 +7,9 @@ import sys
 from collections.abc import Sequence
 from datetime import datetime, timezone
 
-from . import dunning, exports, reports, statements
+from . import dunning, exports, receipts, reports, statements
 from .clock import parse_month
+from .currency import normalize_currency
 from .errors import BillingError
 from .money import format_cents
 from .service import BillingService
@@ -35,6 +36,10 @@ def build_parser() -> argparse.ArgumentParser:
     due.add_argument("state")
     due.add_argument("--as-of", type=_parse_day, required=True)
     due.add_argument("--grace-days", type=int, default=0)
+    cash = sub.add_parser("cash-tax", help="tax received in a month (cash-basis VAT return)")
+    cash.add_argument("state")
+    cash.add_argument("--month", required=True, help="YYYY-MM")
+    cash.add_argument("--currency", default="USD")
     exp = sub.add_parser("export-ledger", help="write the ledger as CSV")
     exp.add_argument("state")
     exp.add_argument("output")
@@ -65,6 +70,11 @@ def main(argv: Sequence[str] | None = None, out=None) -> int:
                     f"{format_cents(item.balance_due_cents, item.currency)}",
                     file=out,
                 )
+        elif args.command == "cash-tax":
+            start, end = parse_month(args.month)
+            currency = normalize_currency(args.currency)
+            for code, cents in receipts.cash_basis_tax(svc, start, end, currency=currency).items():
+                print(f"{code:<16} {format_cents(cents, currency):>14}", file=out)
         elif args.command == "export-ledger":
             exports.export_ledger(svc, args.output)
     except (BillingError, OSError) as exc:

@@ -98,6 +98,12 @@ class Catalog:
     def __len__(self) -> int:
         return len(self._products)
 
+    def __contains__(self, sku: object) -> bool:
+        return isinstance(sku, str) and sku.strip().upper() in self._products
+
+    def __getitem__(self, sku: str) -> Product:
+        return self.get(sku)
+
     @classmethod
     def load(cls, path: Path) -> Catalog:
         rows = json.loads(Path(path).read_text(encoding="utf-8"))

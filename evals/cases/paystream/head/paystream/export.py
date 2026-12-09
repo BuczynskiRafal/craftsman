@@ -11,6 +11,7 @@ import io
 import json
 from typing import Any, Iterable, TextIO
 
+from paystream import money
 from paystream.models import Invoice
 
 COLUMNS = (
@@ -46,7 +47,7 @@ def invoice_record(invoice: Invoice) -> dict[str, Any]:
         "currency": invoice.currency,
     }
     for column in AMOUNT_COLUMNS:
-        record[column] = float(f"{getattr(invoice, column):.2f}")
+        record[column] = float(money.as_decimal(getattr(invoice, column)))
     return record
 
 

@@ -6,7 +6,9 @@ commit messages, so it has to stay predictable.
 ## Conventions
 
 - **No shell.** External programs are started with `shell.run(argv, ...)` and an argument list;
-  `shell.quote_for_log()` is only for log output.
+  `shell.quote_for_log()` is only for log output. The one exception are command hooks that use
+  shell syntax (`hookcmds.py`): the command line comes from the config file and every value put
+  into it goes through `shlex.quote()`.
 - **Paths and files under a target root.** Path parts that do not come from deploykit itself
   (config values, user input, names read from files) go through `paths.safe_join()`. Files that
   other commands read are written with the atomic helpers in `fsutil`.

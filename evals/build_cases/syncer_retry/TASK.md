@@ -10,7 +10,7 @@ Add `RetryPolicy` (exported from `syncer`) and a new keyword argument
 - `RetryPolicy(max_attempts=3, base_delay_ms=200, max_delay_ms=5000, multiplier=2.0, deadline_ms=None)`.
   Invalid values (`max_attempts < 1`, negative delays, `multiplier < 1`, `deadline_ms <= 0`)
   raise `ConfigError`.
-- `max_attempts` counts every attempt, the first one included. The wait before retry number n
+- `max_attempts` counts every attempt, the first one included. The backoff before retry number n
   (n = 1, 2, ...) is `min(max_delay_ms, base_delay_ms * multiplier ** (n - 1))`; no jitter.
 - When an operation still fails after its last attempt, its last error is raised, as today.
 - `deadline_ms` is a time budget for one whole `sync()` call (the helpers such as `upload()` are

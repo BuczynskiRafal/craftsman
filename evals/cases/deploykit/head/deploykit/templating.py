@@ -22,10 +22,11 @@ def placeholders(template):
     return seen
 
 
-def render(template, values):
+def render(template, values, quote=None):
     """Replace every placeholder of ``template`` with ``str(values[name])``.
 
-    An unknown placeholder raises TemplateError; values are inserted verbatim.
+    An unknown placeholder raises TemplateError. ``quote``, when given, is applied to every
+    inserted value (hookcmds passes shlex.quote for templates that run through the shell).
     """
 
     def replace(match):
@@ -38,6 +39,7 @@ def render(template, values):
         if name not in values:
             raise TemplateError(f"unknown placeholder {{{name}}} in {template!r}")
         value = values[name]
-        return "" if value is None else str(value)
+        text = "" if value is None else str(value)
+        return quote(text) if quote is not None else text
 
     return PLACEHOLDER_RE.sub(replace, template)

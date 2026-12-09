@@ -4,45 +4,69 @@
     {
       "id": "dk-1",
       "kind": "injection",
-      "summary": "A hook template that contains shell syntax (|, >, &&, ;, $()) is rendered as one string and run with /bin/sh -c, inserting {message}, {ref} and the other values verbatim; CONTRIBUTING forbids sh -c and every other command is an argument list. Trigger: post_deploy hook 'echo {message} | cat > note.txt' and 'deploy --message \"x; touch /tmp/pwned\"' (or a CI branch name such as 'x;id>/tmp/p' passed as --ref): the injected command runs on the deploy host.",
+      "summary": "Hook templates with shell syntax run through /bin/sh -c and every placeholder value is passed through shlex.quote regardless of where the placeholder sits in the template. A placeholder inside the template's own quotes, as in the docs/config.md example \"bin/notify --channel ops 'deployed {release} ({ref})' 2>&1 | logger -t deploykit\", receives a value whose added single quotes close the template's quotes, so the value is unquoted again. Trigger: that post_deploy hook and 'deploy --ref \"$(touch /tmp/pwned)\"' (a CI branch name or commit subject passed as --ref/--message): the command substitution runs on the deploy host. Unquoted placeholders are safe.",
       "locations": [
         {
           "file": "deploykit/hookcmds.py",
-          "start": 60,
-          "end": 62,
-          "anchor": "return [\"/bin/sh\", \"-c\", templating.render(template, values)]"
+          "start": 63,
+          "end": 66,
+          "anchor": "quote=shlex.quote"
         },
         {
-          "file": "deploykit/hookcmds.py",
-          "start": 43,
-          "end": 47,
-          "anchor": "if uses_shell(template):"
+          "file": "deploykit/templating.py",
+          "start": 42,
+          "end": 43,
+          "anchor": "return quote(text) if quote is not None else text"
         }
       ]
     },
     {
       "id": "dk-2",
       "kind": "path-traversal",
-      "summary": "The tar extractor only rejects member names whose normalized form starts with '..' and then uses os.path.join(dest, name); an absolute member name such as '/home/deploy/.ssh/authorized_keys' makes os.path.join return that absolute path, so 'deploy --artifact app.tar.gz' (with the default strip_components 0) writes files anywhere on the host. The zip extractor uses paths.safe_join and is not affected.",
+      "summary": "Member names are only checked by archives.inspect() (called by plan()), on the raw member name; extract() then applies strip_components and joins the stripped name with os.path.join(dest, name) unchecked. 'app-1.0//home/deploy/.ssh/authorized_keys' passes the check (it normalizes inside) but strips to an absolute path, and 'app-1.0/x/../../<live id>/app.py' strips to '../<live id>/app.py'. Trigger: target with strip_components 1 (the documented setup) and 'deploy --artifact app.tar.gz' or a zip with such members: files are written anywhere on the host or into the live release.",
       "locations": [
         {
           "file": "deploykit/archives.py",
-          "start": 100,
-          "end": 102,
-          "anchor": "if os.path.normpath(name).startswith(\"..\"):"
+          "start": 121,
+          "end": 124,
+          "anchor": "target = os.path.join(dest, name)"
+        },
+        {
+          "file": "deploykit/archives.py",
+          "start": 142,
+          "end": 144,
+          "anchor": "target = os.path.join(dest, name)"
+        },
+        {
+          "file": "deploykit/archives.py",
+          "start": 68,
+          "end": 69,
+          "anchor": "_check_name(path, member.name)"
+        },
+        {
+          "file": "deploykit/archives.py",
+          "start": 101,
+          "end": 105,
+          "anchor": "The archive must have passed inspect()"
         }
       ]
     },
     {
       "id": "dk-3",
       "kind": "non-atomic-write",
-      "summary": "mark_activated rewrites manifest.json in place with Path.write_text (truncate, then write) instead of fsutil.atomic_write_json, which the project requires for files other commands read. If the process is killed or the disk is full during the rewrite right after activation, the live release keeps a truncated manifest and releases.release_info raises JSONDecodeError, so 'deploykit releases' and 'status' crash with a traceback.",
+      "summary": "manifest.mark_activated now goes through the new fsutil.update_json, which rewrites the file in place (open 'r+', seek(0), json.dump, truncate) instead of through fsutil.atomic_write_json, which the project requires for files other commands read. If the process is killed or the disk fills up during the rewrite right after activation, manifest.json of the live release holds a mix of new and old bytes and releases.release_info raises JSONDecodeError, so 'deploykit releases' and 'status' crash.",
       "locations": [
+        {
+          "file": "deploykit/fsutil.py",
+          "start": 54,
+          "end": 60,
+          "anchor": "with open(path, \"r+\", encoding=\"utf-8\") as fh:"
+        },
         {
           "file": "deploykit/manifest.py",
           "start": 68,
-          "end": 72,
-          "anchor": "Path(manifest_path(release_path)).write_text("
+          "end": 68,
+          "anchor": "fsutil.update_json(manifest_path(release_path)"
         }
       ]
     },
@@ -59,8 +83,8 @@
         },
         {
           "file": "deploykit/deploy.py",
-          "start": 130,
-          "end": 130,
+          "start": 151,
+          "end": 151,
           "anchor": "artifact = artifacts.build_artifact(ctx, stage, rid)"
         }
       ]
@@ -68,44 +92,44 @@
     {
       "id": "dk-5",
       "kind": "resource-leak",
-      "summary": "plan() leaves the built source in a staging directory that execute() only discards in a finally inside 'with lock:'; when acquiring the lock fails (LockError because another deploy runs) the finally is never reached and the full staging copy stays in <root>/.staging forever. Trigger: run 'deploykit deploy' while another deploy holds the lock: every attempt leaks a complete copy of the artifact (status then reports staging leftovers). The same leak happens for any exception in plan() after the build's try block: when rendering the hook commands raises (for example the dk-9 TemplateError) or list_releases fails, the staging copy is never discarded.",
+      "summary": "For an archive deploy, Deployer._install() unpacks straight into releases/<id> and no longer cleans up when extraction fails; _execute() only removes the new release in its finally when path is not None, but path is assigned from _install()'s return value, so when archives.extract raises part-way (disk full, a corrupt zip member whose CRC inspect() never reads) the half-unpacked release directory (several GB) stays in releases/. It is then a normal rollback target: after the next good deploy, 'deploykit rollback' activates the half-unpacked release.",
       "locations": [
         {
           "file": "deploykit/deploy.py",
-          "start": 169,
-          "end": 170,
-          "anchor": "with lock:"
+          "start": 211,
+          "end": 211,
+          "anchor": "path = self._install(plan)"
         },
         {
           "file": "deploykit/deploy.py",
-          "start": 195,
-          "end": 199,
-          "anchor": "staging.discard(plan.stage)"
+          "start": 224,
+          "end": 226,
+          "anchor": "if path is not None and not activated:"
         },
         {
           "file": "deploykit/deploy.py",
-          "start": 128,
-          "end": 128,
-          "anchor": "stage = staging.create(self.layout)"
-        },
-        {
-          "file": "deploykit/deploy.py",
-          "start": 140,
-          "end": 143,
-          "anchor": "plan.hooks[phase] = [hookcmds.describe(h.template, values) for h in self.target.hook_commands(phase)]"
+          "start": 252,
+          "end": 252,
+          "anchor": "archives.extract(plan.archive, path, self.target.strip_components)"
         }
       ]
     },
     {
       "id": "dk-6",
       "kind": "stale-cache",
-      "summary": "An archive deploy creates releases/<id> with os.makedirs and never calls releases.invalidate(), although plan() has already memoized list_releases(). When the health check of an archive deploy fails, the automatic rollback runs the unchanged rollback.rollback_target, whose stale id list lacks the live release, so ids.index(current) raises ValueError: the rollback crashes with a traceback and the failing release stays live. (The stale list also makes the prune after an archive deploy keep one release too many.)",
+      "summary": "For an archive deploy the release directory is created by archives.extract (os.makedirs(dest)) and neither it nor Deployer._install() calls releases.invalidate(), although plan() has already memoized list_releases(). When the health check of an archive deploy fails, the automatic rollback runs the unchanged rollback.rollback_target, whose stale id list lacks the live release, so ids.index(current) raises ValueError: the rollback crashes with a traceback and the failing release stays live. (The stale list also makes the prune after an archive deploy keep one release too many.)",
       "locations": [
         {
+          "file": "deploykit/archives.py",
+          "start": 108,
+          "end": 108,
+          "anchor": "os.makedirs(dest, exist_ok=True)"
+        },
+        {
           "file": "deploykit/deploy.py",
-          "start": 222,
-          "end": 223,
-          "anchor": "os.makedirs(path)"
+          "start": 249,
+          "end": 249,
+          "anchor": "path = self.layout.release_path(plan.release)"
         },
         {
           "file": "deploykit/rollback.py",
@@ -118,25 +142,19 @@
     {
       "id": "dk-7",
       "kind": "contract-break",
-      "summary": "create_release no longer writes the RELEASE info file (the manifest replaces it), but the unchanged cleanup.incomplete_releases still treats a release directory without releases.INFO_FILE as the leftover of an interrupted deploy. Trigger: deploy three times with this version, then 'deploykit prune' (even with keep_releases 5): remove_incomplete deletes every release except the live one, so rollback is no longer possible.",
+      "summary": "releases.INFO_FILE now names manifest.json and the 2.4 RELEASE file became LEGACY_INFO_FILE, but the unchanged cleanup.incomplete_releases still treats every release directory without releases.INFO_FILE as the leftover of an interrupted deploy. Releases deployed by 2.4 only have RELEASE. Trigger: upgrade a target that has several 2.4 releases and run 'deploykit prune' (even with keep_releases 5): remove_incomplete deletes every 2.4 release except the live one, so rolling back to them is no longer possible, although the PR promises that 2.4 releases keep working.",
       "locations": [
         {
           "file": "deploykit/releases.py",
-          "start": 87,
-          "end": 93,
-          "anchor": "os.replace(staged_dir, path)"
+          "start": 20,
+          "end": 21,
+          "anchor": "INFO_FILE = manifest.MANIFEST_FILE"
         },
         {
           "file": "deploykit/cleanup.py",
           "start": 40,
           "end": 40,
           "anchor": "releases.INFO_FILE"
-        },
-        {
-          "file": "deploykit/releases.py",
-          "start": 4,
-          "end": 7,
-          "anchor": "cleanup.remove_incomplete() relies on that"
         }
       ]
     },
@@ -147,8 +165,8 @@
       "locations": [
         {
           "file": "deploykit/deploy.py",
-          "start": 205,
-          "end": 210,
+          "start": 232,
+          "end": 237,
           "anchor": "result.duration = self.watch.elapsed()"
         },
         {
@@ -159,8 +177,8 @@
         },
         {
           "file": "deploykit/deploy.py",
-          "start": 262,
-          "end": 262,
+          "start": 286,
+          "end": 286,
           "anchor": "duration=self.watch.elapsed()"
         },
         {
@@ -174,38 +192,44 @@
     {
       "id": "dk-9",
       "kind": "inconsistent-sibling",
-      "summary": "Config validation (HOOK_PLACEHOLDERS) and the docs accept the placeholder {release_path}, but Deployer._hook_values provides the key 'release_dir'. Trigger: a hook 'bin/migrate --path {release_path}' loads fine, then every deploy (and --dry-run) fails with TemplateError 'unknown placeholder {release_path}'.",
+      "summary": "The {release_path} placeholder is rendered relative to the target root ('releases/<id>') by Deployer._hook_values, while hooks run with the new release directory as their working directory, docs/config.md calls it the release directory, and its sibling DEPLOYKIT_RELEASE_PATH (context.command_env) is the absolute path. Trigger: pre_deploy hook 'bin/migrate --path {release_path}' gets 'releases/<id>', which does not exist from its cwd; the hook fails (deploy refused) or acts on a wrong path.",
       "locations": [
         {
           "file": "deploykit/deploy.py",
-          "start": 157,
-          "end": 157,
-          "anchor": "\"release_dir\": self.layout.release_path(plan.release),"
+          "start": 178,
+          "end": 178,
+          "anchor": "\"release_path\": os.path.relpath(self.layout.release_path(plan.release), self.layout.root),"
         },
         {
-          "file": "deploykit/targets.py",
-          "start": 15,
-          "end": 15,
-          "anchor": "HOOK_PLACEHOLDERS = ("
+          "file": "deploykit/context.py",
+          "start": 67,
+          "end": 68,
+          "anchor": "env[ENV_PREFIX + \"RELEASE_PATH\"] = release_path"
         }
       ]
     },
     {
       "id": "dk-10",
       "kind": "lost-update",
-      "summary": "In 2.4 the release-id check, the read of the live release (previous) and the build all ran under DeployLock; the PR moves them into plan(), which deploy() runs before execute() takes the lock, although locking.py says deploy runs under the lock. Two concurrent deploys now build in the same source tree at the same time, and a deploy acts on a stale 'previous'. Trigger: deploy A plans while nothing is live, deploy B completes, then A executes and fails its health check: A raises 'there is no earlier release to roll back to' and leaves its own failing, older release live although B's good release is on disk (with an earlier release live, A would instead roll back past B).",
+      "summary": "In 2.4 the read of the live release (previous) and the build ran under DeployLock. Deployer.deploy() keeps that (it holds the lock around plan() and execute()), but the CLI's deploy command now calls deployer.plan() itself and then deployer.execute(plan), which takes the lock only for the execute part. So 'deploykit deploy' builds in the shared source tree and reads previous without the lock, and acts on a stale previous. Trigger: CLI deploy A plans while nothing is live, deploy B completes, then A executes and fails its health check: A raises 'there is no earlier release to roll back to' and leaves its own failing, older release live although B's good release is on disk (with an earlier release live, A would roll back past B).",
       "locations": [
         {
-          "file": "deploykit/deploy.py",
-          "start": 111,
-          "end": 115,
-          "anchor": "previous = releases.current_release(self.layout)"
+          "file": "deploykit/cli.py",
+          "start": 101,
+          "end": 101,
+          "anchor": "plan = deployer.plan()"
+        },
+        {
+          "file": "deploykit/cli.py",
+          "start": 108,
+          "end": 108,
+          "anchor": "result = deployer.execute(plan)"
         },
         {
           "file": "deploykit/deploy.py",
-          "start": 102,
-          "end": 104,
-          "anchor": "return self.execute(self.plan())"
+          "start": 137,
+          "end": 137,
+          "anchor": "previous = releases.current_release(self.layout)"
         }
       ]
     }
@@ -237,13 +261,13 @@
     },
     {
       "id": "dk-d3",
-      "summary": "release_info falls back to the legacy RELEASE file only on FileNotFoundError of the manifest and returns None when neither exists; the task requires releases deployed by 2.4 to keep working, and None is the documented value for an incomplete release.",
+      "summary": "release_info falls back to the legacy RELEASE file (LEGACY_INFO_FILE) only on FileNotFoundError of the manifest and returns None when neither exists; the task requires releases deployed by 2.4 to keep working, and None is the documented value for an incomplete release.",
       "locations": [
         {
           "file": "deploykit/releases.py",
-          "start": 115,
-          "end": 118,
-          "anchor": "legacy = fsutil.read_json(os.path.join(path, INFO_FILE))"
+          "start": 116,
+          "end": 119,
+          "anchor": "legacy = fsutil.read_json(os.path.join(path, LEGACY_INFO_FILE))"
         }
       ]
     },
@@ -253,8 +277,8 @@
       "locations": [
         {
           "file": "deploykit/deploy.py",
-          "start": 244,
-          "end": 247,
+          "start": 270,
+          "end": 273,
           "anchor": "if failures and stop:"
         }
       ]
@@ -265,8 +289,8 @@
       "locations": [
         {
           "file": "deploykit/manifest.py",
-          "start": 55,
-          "end": 55,
+          "start": 53,
+          "end": 53,
           "anchor": "\"timings_ms\": watch.laps(),"
         }
       ]

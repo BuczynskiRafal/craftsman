@@ -8,12 +8,13 @@ This PR makes the pipeline stream and lets long runs resume.
 
 **Streaming**
 
-- Every stage now takes an iterable of records and returns an iterator. `read_records()` yields the
-  records of a file one at a time (the file is still opened eagerly, so a missing input fails
-  before anything is written); `RecordSource` exposes the read position for the pipeline.
-  `read_csv()`/`read_jsonl()` still return lists for callers that want the whole file.
+- Every stage now takes an iterable of records and returns an iterator. Input goes through the new
+  `RecordSource`, which reads a file one record at a time and exposes the read position for the
+  pipeline; the file is still opened eagerly, so a missing input fails before anything is written.
+  `read_records()` is built on it. `read_csv()`/`read_jsonl()` still return lists.
 - Transforms implement `process(record)` instead of `apply(records)`; `Transform.stream()` and
-  `apply_transforms()` chain them lazily. `Transform.apply()` is kept and returns a list.
+  `apply_transforms()` chain them lazily. `Transform.apply()` is kept and returns a list. The
+  numeric transforms no longer crash on blank CSV cells.
 - Validation is available as `validate_stream()`; `validate_records()` is now a thin wrapper.
 - Deduplication is a `Deduplicator` class: `keep="first"` streams with only the seen keys in
   memory, `keep="last"` holds one record per key until the input is exhausted.
@@ -26,11 +27,13 @@ This PR makes the pipeline stream and lets long runs resume.
   records; `ingestor run CONFIG --resume` skips the input records already processed and appends to
   the output and rejects files. `ingestor checkpoint CONFIG [--clear]` shows or removes it.
 
-**Statistics and lookups**
+**Statistics, reports and lookups**
 
 - Each stage is wrapped by `PipelineStats.track()`; the run report gets a `stages` list (records
   out, errors, cumulative time) and prints it unless `--no-stages` is given.
-- Lookup tables can be refreshed during long runs: `enrich.refresh_seconds` makes the enricher
-  check the table file at most that often and re-read it when it changed.
+- A run that fails still returns and writes its report, with `error` set and the failing stage
+  marked in the statistics, so monitoring can see how far it got. `ingestor run` exits with 2 then.
+- Lookup tables can be refreshed during long runs: with `enrich.refresh_seconds` the table checks
+  its file at most that often and re-reads it when it changed.
 
 Docs (`docs/configuration.md`, `CONTRIBUTING.md`) and tests are updated. Version 1.5.0.

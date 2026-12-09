@@ -1,6 +1,6 @@
 import unittest
 
-from paystream import invoices, payments, refunds
+from paystream import credit_notes, invoices, payments, refunds
 from paystream.errors import InvalidAmount, StateError, ValidationError
 from paystream.models import InvoiceLine
 from tests.helpers import D, fixture
@@ -42,6 +42,15 @@ class RefundsTest(unittest.TestCase):
         refund = refunds.refund_payment(self.store, self.fx.gateway, payment, 2900, D(2024, 3, 5))
         self.assertEqual(refund.gateway_ref, "")
         self.assertEqual(self.fx.transport.requests, [])
+
+    def test_credited_part_cannot_be_refunded(self):
+        payment = self._paid("bank")
+        invoice = self.store.invoice(payment.invoice_id)
+        credit_notes.issue(self.store, invoice, 0, 2000, D(2024, 3, 4), "outage")
+        with self.assertRaisesRegex(ValidationError, "has \\$9.00 left to give back"):
+            refunds.refund_payment(self.store, self.fx.gateway, payment, 901, D(2024, 3, 5))
+        refunds.refund_payment(self.store, self.fx.gateway, payment, 900, D(2024, 3, 5))
+        self.assertEqual(credit_notes.creditable(self.store, invoice), 0)
 
     def test_balance_payment_cannot_be_refunded(self):
         payment = self._paid("balance", balance=2900)

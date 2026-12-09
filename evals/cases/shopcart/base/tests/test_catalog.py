@@ -20,6 +20,12 @@ class CatalogTest(unittest.TestCase):
         with self.assertRaises(NotFound):
             make_catalog().get("NOPE-1")
 
+    def test_index_and_contains(self):
+        catalog = make_catalog()
+        self.assertEqual(catalog["mug-red"].sku, "MUG-RED")
+        self.assertIn("tea-01", catalog)
+        self.assertNotIn("NOPE-1", catalog)
+
     def test_retired_products_are_found_but_not_listed(self):
         catalog = make_catalog()
         self.assertFalse(catalog.get("OLD-01").active)

@@ -43,6 +43,23 @@ class LookupTableTest(TempDirTestCase):
         self.assertFalse(table.reload_if_changed())
         self.assertEqual(table.get("1")["name"], "Ann")
 
+    def test_refresh(self):
+        clock = FakeClock()
+        table = LookupTable(self.write_csv("c.csv", ["id", "tier"], [["1", "gold"]]), "id",
+                            refresh_seconds=60, clock=clock)
+        self.write_csv("c.csv", ["id", "tier"], [["1", "gold"], ["3", "pro"]])
+        clock.advance(30)
+        self.assertIsNone(table.get("3"))
+        clock.advance(31)
+        self.assertEqual(table.get("3")["tier"], "pro")
+        self.assertEqual(table.reloads, 1)
+
+    def test_no_refresh_by_default(self):
+        table = LookupTable(self.write_csv("c.csv", ["id", "tier"], [["2", "free"]]), "id")
+        self.write_csv("c.csv", ["id", "tier"], [["2", "pro"]])
+        self.assertEqual(table.get("2")["tier"], "free")
+        self.assertEqual(table.reloads, 0)
+
     def test_reload_reads_new_content(self):
         path = self.write_csv("c.csv", ["id", "name"], [["1", "Ann"]])
         table = LookupTable(path, "id")
@@ -99,20 +116,14 @@ class EnricherTest(TempDirTestCase):
 
     def test_stream_picks_up_a_changed_table(self):
         clock = FakeClock()
-        enricher = Enricher(self.table, "customer", fields=["tier"], refresh_seconds=60, clock=clock)
+        table = LookupTable(self.path, "id", refresh_seconds=60, clock=clock)
+        enricher = Enricher(table, "customer", fields=["tier"])
         stream = enricher.stream(iter([{"customer": "1"}, {"customer": "3"}]))
         self.assertEqual(next(stream)["tier"], "gold")
         self.write_csv("c.csv", ["id", "name", "tier"], [["1", "Ann", "gold"], ["3", "Cy", "pro"]])
         clock.advance(61)
         self.assertEqual(next(stream)["tier"], "pro")
-        self.assertEqual(enricher.stats.reloads, 1)
-
-    def test_no_refresh_by_default(self):
-        enricher = Enricher(self.table, "customer", fields=["tier"])
-        out = enricher.stream([{"customer": "2"}])
-        self.write_csv("c.csv", ["id", "name", "tier"], [["2", "Bo", "pro"]])
-        self.assertEqual(list(out), [{"customer": "2", "tier": "free"}])
-        self.assertEqual(enricher.stats.reloads, 0)
+        self.assertEqual(table.reloads, 1)
 
     def test_payload_is_cached(self):
         enricher = Enricher(self.table, "customer")

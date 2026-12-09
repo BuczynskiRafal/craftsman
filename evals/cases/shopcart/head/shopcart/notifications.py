@@ -2,7 +2,7 @@
 
 The mailer process tails the event log and calls :func:`render` for every event; events without
 a template are skipped. Rendering never fails because of a product that left the catalog: the
-sku is shown instead of the name. Events written before 1.7 name the account ``user_id``.
+sku is shown instead of the name. Order events written before 1.7 name the account ``customer``.
 """
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ def _product_name(catalog: Catalog, sku: str) -> str:
 
 def _account(event: Event, accounts: AccountDirectory) -> Account:
     data = event.data
-    return accounts.get(data["account_id"] if "account_id" in data else data["user_id"])
+    return accounts.get(data["account_id"] if "account_id" in data else data["customer"])
 
 
 def _order_placed(event: Event, accounts: AccountDirectory, catalog: Catalog) -> Message:

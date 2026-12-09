@@ -28,6 +28,11 @@ def round_money(value: float | int | str | Decimal) -> float:
     return float(_decimal(value).quantize(CENT, rounding=ROUND_HALF_UP))
 
 
+def as_decimal(amount: float | int | str | Decimal) -> Decimal:
+    """``amount`` as an exact Decimal with two places, for files and APIs that want numbers."""
+    return _decimal(amount).quantize(CENT, rounding=ROUND_HALF_UP)
+
+
 def parse_amount(text: str, *, allow_negative: bool = False) -> float:
     """Parse user input such as '12', '12.5', '$1,200.00' into dollars.
 

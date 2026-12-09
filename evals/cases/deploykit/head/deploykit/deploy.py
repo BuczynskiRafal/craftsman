@@ -7,17 +7,19 @@ plan():
     2. build and collect the source into a staging directory, or inspect the archive
     3. work out the hook commands and the releases a prune would remove
 
-execute(plan), under the target lock:
+execute(plan):
     4. fill releases/<id>: move the staging directory there, or unpack the archive into it
     5. write the manifest, link the shared paths, run the pre_deploy hooks
     6. fire pre_activate, switch current, fire post_activate
     7. run the health check; on failure roll back to the previous release
     8. run the post_deploy hooks and prune old releases
 
-A failure before step 6 leaves the live release untouched and removes the new release
+deploy() does both under the target lock; execute() takes the lock itself when it is called on
+its own. A failure before step 6 leaves the live release untouched and removes the new release
 directory. Every outcome is logged.
 """
 
+import contextlib
 import os
 from dataclasses import dataclass, field
 
@@ -39,7 +41,6 @@ from .clock import release_id
 from .context import context_for
 from .errors import DeployError, HealthCheckError, HookError, ReleaseError
 from .formatting import human_size, plural
-from .fsutil import remove_tree
 from .hooks import HookRegistry
 from .locking import DeployLock
 from .targets import HOOK_PHASES
@@ -98,10 +99,26 @@ class Deployer:
         self.user = self.ctx.user
         self.hooks = hooks if hooks is not None else HookRegistry()
         self.watch = None
+        self._lock = None
 
     def deploy(self):
-        """Plan and execute a deploy; return a DeployResult."""
-        return self.execute(self.plan())
+        """Plan and execute a deploy under the target lock; return a DeployResult."""
+        with self._target_lock():
+            return self.execute(self.plan())
+
+    @contextlib.contextmanager
+    def _target_lock(self):
+        """Hold the target lock; a nested use (execute() inside deploy()) keeps the outer one."""
+        if self._lock is not None:
+            yield self._lock
+            return
+        lock = DeployLock(self.layout.lock_path, self.clock, self.target.lock_stale_after)
+        with lock:
+            self._lock = lock
+            try:
+                yield lock
+            finally:
+                self._lock = None
 
     def plan(self):
         """Prepare the artifact and work out what the deploy will do."""
@@ -111,10 +128,14 @@ class Deployer:
         rid = release_id(self.clock.now())
         if os.path.lexists(self.layout.release_path(rid)):
             raise ReleaseError(f"release {rid} already exists; deploys are limited to one per second")
-        self.hooks.fire("pre_build", **ctx.payload(rid))
+        try:
+            self.hooks.fire("pre_build", **ctx.payload(rid))
+            info = archives.inspect(ctx.options.artifact) if ctx.options.artifact else None
+        except DeployError as exc:
+            self._failed(rid, str(exc))
+            raise
         previous = releases.current_release(self.layout)
-        if ctx.options.artifact:
-            info = archives.inspect(ctx.options.artifact)
+        if info is not None:
             plan = DeployPlan(
                 rid,
                 previous,
@@ -146,15 +167,15 @@ class Deployer:
         return plan
 
     def discard(self, plan):
-        """Throw away what plan() prepared (after --dry-run)."""
-        if plan.stage is not None:
+        """Throw away what plan() staged (after --dry-run, and by execute())."""
+        if plan.stage is not None and os.path.lexists(plan.stage):
             staging.discard(plan.stage)
 
     def _hook_values(self, plan):
         """The values of the hook placeholders for ``plan``."""
         return {
             "release": plan.release,
-            "release_dir": self.layout.release_path(plan.release),
+            "release_path": os.path.relpath(self.layout.release_path(plan.release), self.layout.root),
             "target": self.target.name,
             "ref": self.ctx.options.ref,
             "message": self.ctx.options.message,
@@ -162,57 +183,63 @@ class Deployer:
         }
 
     def execute(self, plan):
-        """Carry out ``plan``; return a DeployResult."""
+        """Carry out ``plan`` under the target lock; return a DeployResult.
+
+        What plan() staged is discarded afterwards, whether the deploy worked or not.
+        """
+        try:
+            with self._target_lock():
+                return self._execute(plan)
+        finally:
+            self.discard(plan)
+
+    def _execute(self, plan):
         ctx = self.ctx
         if self.watch is None:
             self.watch = Stopwatch(self.clock)
-        lock = DeployLock(self.layout.lock_path, self.clock, self.target.lock_stale_after)
-        with lock:
-            self.log.append(
-                "deploy_started",
-                release=plan.release,
-                target=self.target.name,
-                user=self.user,
-                ref=ctx.options.ref,
-                source=plan.source,
-            )
-            path = None
-            activated = False
-            try:
-                path = self._install(plan)
-                self.watch.lap("install")
-                manifest.write(path, manifest.build(plan, ctx, self.watch))
-                shared.link_shared(ctx, path)
-                self._run_hooks("pre_deploy", plan, path)
-                self.hooks.fire("pre_activate", **ctx.payload(plan.release))
-                activation.activate(self.layout, plan.release)
-                activated = True
-                manifest.mark_activated(path, self.clock.now())
-                self.hooks.fire("post_activate", **ctx.payload(plan.release, previous=plan.previous))
-            except DeployError as exc:
-                self._failed(plan.release, str(exc))
-                raise
-            finally:
-                if path is not None and not activated:
-                    releases.remove_release(self.layout, plan.release)
-                if plan.stage is not None and os.path.lexists(plan.stage):
-                    staging.discard(plan.stage)
-            result = DeployResult(plan.release, plan.previous, plan)
-            if not health.check(ctx, path):
-                self._roll_back(plan)
-            result.hook_failures = self._run_hooks("post_deploy", plan, path)
-            result.pruned = cleanup.prune(self.layout, self.target.keep_releases, self.log)
-            result.duration = self.watch.elapsed()
-            self.log.append(
-                "deploy",
-                release=plan.release,
-                previous=plan.previous,
-                duration=result.duration,
-                files=plan.files,
-                digest=plan.digest,
-                user=self.user,
-                ref=ctx.options.ref,
-            )
+        self.log.append(
+            "deploy_started",
+            release=plan.release,
+            target=self.target.name,
+            user=self.user,
+            ref=ctx.options.ref,
+            source=plan.source,
+        )
+        path = None
+        activated = False
+        try:
+            path = self._install(plan)
+            self.watch.lap("install")
+            manifest.write(path, manifest.build(plan, ctx, self.watch))
+            shared.link_shared(ctx, path)
+            self._run_hooks("pre_deploy", plan, path)
+            self.hooks.fire("pre_activate", **ctx.payload(plan.release))
+            activation.activate(self.layout, plan.release)
+            activated = True
+            manifest.mark_activated(path, self.clock.now())
+            self.hooks.fire("post_activate", **ctx.payload(plan.release, previous=plan.previous))
+        except DeployError as exc:
+            self._failed(plan.release, str(exc))
+            raise
+        finally:
+            if path is not None and not activated:
+                releases.remove_release(self.layout, plan.release)
+        result = DeployResult(plan.release, plan.previous, plan)
+        if not health.check(ctx, path):
+            self._roll_back(plan)
+        result.hook_failures = self._run_hooks("post_deploy", plan, path)
+        result.pruned = cleanup.prune(self.layout, self.target.keep_releases, self.log)
+        result.duration = self.watch.elapsed()
+        self.log.append(
+            "deploy",
+            release=plan.release,
+            previous=plan.previous,
+            duration=result.duration,
+            files=plan.files,
+            digest=plan.digest,
+            user=self.user,
+            ref=ctx.options.ref,
+        )
         return result
 
     def _install(self, plan):
@@ -220,12 +247,9 @@ class Deployer:
         if plan.archive is None:
             return releases.create_release(self.layout, plan.release, plan.stage)
         path = self.layout.release_path(plan.release)
-        os.makedirs(path)
-        try:
-            archives.extract(plan.archive, path, self.target.strip_components)
-        except BaseException:
-            remove_tree(path)
-            raise
+        if os.path.lexists(path):
+            raise ReleaseError(f"release {plan.release} already exists")
+        archives.extract(plan.archive, path, self.target.strip_components)
         return path
 
     def _run_hooks(self, phase, plan, path):

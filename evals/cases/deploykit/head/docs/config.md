@@ -14,7 +14,7 @@
       "plugins": ["deploykit.contrib.freeze", "deploykit.contrib.revision"],
       "hooks": {
         "pre_deploy": ["bin/migrate --release {release}", {"command": "bin/warm-cache", "timeout": 60}],
-        "post_deploy": ["bin/notify --channel ops 'deployed {release} ({ref})'"]
+        "post_deploy": ["bin/notify --channel ops 'deployed {release} ({ref})' 2>&1 | logger -t deploykit"]
       },
       "strip_components": 1
     }
@@ -42,6 +42,9 @@
 A hook is a command line template run in the new release directory. Placeholders:
 `{release}` (the release id), `{release_path}` (the release directory), `{target}`, `{ref}` and
 `{message}` (from `deploy --ref/--message`) and `{user}`. Write `{{` and `}}` for literal braces.
+A hook without shell syntax is split into words first and run without a shell, so every value
+stays one argument. A hook that uses pipes, redirections, `&&`, `||` or `;` runs through
+`/bin/sh -c`, with every value quoted for the shell.
 Every command deploykit runs (build, hooks, health check) also gets the environment variables
 `DEPLOYKIT_TARGET`, `DEPLOYKIT_USER`, `DEPLOYKIT_RELEASE`, `DEPLOYKIT_RELEASE_PATH` and
 `DEPLOYKIT_REF` where they apply.

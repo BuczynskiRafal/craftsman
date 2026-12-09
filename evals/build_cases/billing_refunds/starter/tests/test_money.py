@@ -52,13 +52,16 @@ class AllocateTests(unittest.TestCase):
         self.assertEqual(allocate(-100, [1, 1, 1]), [-34, -33, -33])
 
     def test_allocating_against_outstanding_clears_every_part(self) -> None:
-        original = [9999, 2300, 1999, 100, 4999, 400]
+        original = [4999, 1150, 2500, 125, 333]
         outstanding = list(original)
-        for piece in (5000, 5000):
+        for piece in (3000, 3000):
             parts = allocate(piece, outstanding)
             outstanding = [o - p for o, p in zip(outstanding, parts)]
         last = allocate(sum(outstanding), outstanding)
-        self.assertEqual([o - p for o, p in zip(outstanding, last)], [0] * 6)
+        self.assertEqual([o - p for o, p in zip(outstanding, last)], [0] * 5)
+        # against the original weights the same pieces leave one-cent residues behind
+        taken = [sum(col) for col in zip(*(allocate(p, original) for p in (3000, 3000, sum(original) - 6000)))]
+        self.assertNotEqual(taken, original)
 
     def test_rejects_bad_input(self) -> None:
         with self.assertRaises(ValidationError):

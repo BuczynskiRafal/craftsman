@@ -4,7 +4,7 @@ Nothing in ``syncer`` reads ``time.time``/``time.monotonic`` or calls ``time.sle
 ``SyncClient`` takes a ``clock`` and a ``sleeper`` so tests can drive time with ``FakeClock`` and
 ``FakeSleeper``.
 
-Units (see docs/ARCHITECTURE.md, "Units"):
+Units:
 
 * ``Clock.monotonic_ms()`` returns integer **milliseconds**; every duration in settings and
   records is integer milliseconds.

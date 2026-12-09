@@ -4,14 +4,15 @@ A card payment is refunded through the gateway; a bank payment is refunded by fi
 the system and only recorded here. Payments made from account credit cannot be refunded in cash.
 A refund does not reopen the invoice: the invoice stays paid and the refund is booked against the
 ``refunds`` contra-revenue account. Amounts are cents. To give money back as account credit
-instead of cash, issue a credit note (credit_notes.py).
+instead of cash, issue a credit note (credit_notes.py); refunds and credit notes together give
+back at most the invoice total.
 """
 
 from __future__ import annotations
 
 import datetime as dt
 
-from paystream import events, money, posting
+from paystream import credit_notes, events, money, posting
 from paystream.errors import InvalidAmount, StateError, ValidationError
 from paystream.gateway import GatewayClient
 from paystream.models import Payment, Refund
@@ -37,6 +38,12 @@ def refund_payment(
     if amount > refundable(payment):
         raise ValidationError(
             f"payment {payment.id} has {money.format_money(refundable(payment))} left to refund"
+        )
+    invoice = store.invoice(payment.invoice_id)
+    if amount > credit_notes.creditable(store, invoice):
+        raise ValidationError(
+            f"invoice {invoice.id} has {money.format_money(max(credit_notes.creditable(store, invoice), 0))}"
+            " left to give back"
         )
     gateway_ref = ""
     if payment.method == "card":

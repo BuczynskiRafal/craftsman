@@ -15,6 +15,7 @@ from typing import Iterable, Sequence
 from paystream.errors import InvalidAmount
 
 CENTS_PER_UNIT = 100
+CENT = Decimal("0.01")
 SYMBOLS = {"USD": "$", "EUR": "€", "GBP": "£", "CAD": "CA$"}
 MAX_CENTS = 1_000_000_000
 
@@ -30,9 +31,15 @@ def round_half_up(numerator: int, denominator: int) -> int:
     return sign * whole
 
 
+def _decimal(value: float | int | str | Decimal) -> Decimal:
+    if isinstance(value, Decimal):
+        return value
+    # str() first: Decimal(2.675) is 2.67499999..., Decimal("2.675") is what the user meant.
+    return Decimal(str(value))
+
+
 def _fraction(value: int | float | str | Decimal) -> Fraction:
-    # str() first: Fraction(7.25) is exact, but Fraction(0.1) is 3602879701896397/36028797018963968.
-    return Fraction(Decimal(str(value)))
+    return Fraction(_decimal(value))
 
 
 def apply_rate(cents: int, percent: float | int | str | Decimal) -> int:
@@ -51,14 +58,18 @@ def prorate(cents: int, part: int, whole: int) -> int:
     return round_half_up(cents * part, whole)
 
 
+def as_decimal(amount: float | int | str | Decimal) -> Decimal:
+    """``amount`` as an exact Decimal with two places, for files and APIs that want numbers."""
+    return _decimal(amount).quantize(CENT, rounding=ROUND_HALF_UP)
+
+
 def from_dollars(value: float | int | str | Decimal) -> int:
     """Cents of a dollar amount written as a float or a string ('12.5' -> 1250).
 
     For reading data written before amounts were stored in cents; user input goes through
     ``parse_cents``, which rejects more than two decimals instead of rounding.
     """
-    exact = Decimal(str(value)) * CENTS_PER_UNIT
-    return int(exact.to_integral_value(rounding=ROUND_HALF_UP))
+    return int(as_decimal(value) * CENTS_PER_UNIT)
 
 
 def parse_cents(text: str, *, allow_negative: bool = False) -> int:

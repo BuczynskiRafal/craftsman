@@ -17,7 +17,7 @@ class NotificationsTest(unittest.TestCase):
             1,
             "order.placed",
             "2026-03-02T10:00:00Z",
-            {"order_id": "ord-000001", "user_id": "alice", "total_cents": 2599, "items": {"TEA-01": 2, "GONE-1": 1}},
+            {"order_id": "ord-000001", "customer": "alice", "total_cents": 2599, "items": {"TEA-01": 2, "GONE-1": 1}},
         )
         message = self.render(event)
         self.assertEqual(message.to, "alice@example.com")
@@ -26,10 +26,10 @@ class NotificationsTest(unittest.TestCase):
         self.assertIn("Total: 25.99", message.body)
 
     def test_shipped_and_cancelled(self):
-        shipped = self.render(Event(2, "order.shipped", "t", {"order_id": "ord-1", "user_id": "bob", "tracking": "TRK"}))
+        shipped = self.render(Event(2, "order.shipped", "t", {"order_id": "ord-1", "customer": "bob", "tracking": "TRK"}))
         self.assertEqual(shipped.to, "bob@example.com")
         self.assertIn("TRK", shipped.body)
-        cancelled = self.render(Event(3, "order.cancelled", "t", {"order_id": "ord-1", "user_id": "bob"}))
+        cancelled = self.render(Event(3, "order.cancelled", "t", {"order_id": "ord-1", "customer": "bob"}))
         self.assertIn("no reason given", cancelled.body)
 
     def test_events_without_template(self):

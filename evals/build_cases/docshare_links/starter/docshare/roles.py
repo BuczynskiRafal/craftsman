@@ -9,9 +9,10 @@ Permission meanings:
 * READ    - see a document, its versions and comments.
 * COMMENT - add comments.
 * EDIT    - create documents, change content and titles.
-* SHARE   - give anyone else access to a document: document grants, and any other
-            mechanism that lets a person who is not already allowed see it. Never
-            gate sharing on READ.
+* SHARE   - give anyone else access to a document. Document grants are the
+            mechanism today; the permission is defined by the effect (someone who
+            was not allowed in can now see the document), not by the API used.
+            Never gate sharing on READ: readers must not be able to re-share.
 * DELETE  - trash / restore documents, moderate other people's comments.
 * MANAGE_MEMBERS   - add, remove and re-role members, revoke other people's keys.
 * MANAGE_WORKSPACE - rename, archive, purge.

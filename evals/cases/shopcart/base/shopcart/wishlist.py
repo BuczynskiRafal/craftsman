@@ -15,7 +15,7 @@ def wishlist_view(catalog: Catalog, skus: list[str], tier: str = "retail") -> li
     rows = []
     for sku in skus:
         try:
-            product = catalog.get(sku)
+            product = catalog[sku]
         except NotFound:
             rows.append({"sku": sku, "name": None, "available": False, "price_display": None})
             continue

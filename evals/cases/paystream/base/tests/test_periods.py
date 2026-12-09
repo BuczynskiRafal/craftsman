@@ -1,6 +1,6 @@
 import unittest
 
-from paystream.periods import Period, add_months, days_between, next_period, period_starting
+from paystream.periods import Period, add_months, day_count, days_between, next_period, period_starting
 from tests.helpers import D
 
 
@@ -33,6 +33,10 @@ class PeriodsTest(unittest.TestCase):
 
     def test_days_between(self):
         self.assertEqual(days_between(D(2024, 3, 1), D(2024, 3, 31)), 30)
+
+    def test_day_count(self):
+        self.assertEqual(day_count(D(2024, 3, 1), D(2024, 3, 31)), 31)
+        self.assertEqual(day_count(D(2024, 3, 5), D(2024, 3, 5)), 1)
 
     def test_round_trip(self):
         period = Period(D(2024, 3, 1), D(2024, 4, 1))

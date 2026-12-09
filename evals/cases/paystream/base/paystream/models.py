@@ -40,7 +40,7 @@ class Customer:
             "email": self.email,
             "region": self.region,
             "currency": self.currency,
-            "balance": self.balance,
+            "credit": self.balance,
             "gateway_ref": self.gateway_ref,
             "created_on": _iso(self.created_on),
         }
@@ -53,7 +53,7 @@ class Customer:
             email=data["email"],
             region=data["region"],
             currency=data.get("currency", "USD"),
-            balance=data.get("balance", 0.0),
+            balance=data.get("credit", 0.0),
             gateway_ref=data.get("gateway_ref", ""),
             created_on=_date(data.get("created_on")),
         )

@@ -57,10 +57,11 @@ class Evaluator:
     ) -> List[AlertEvent]:
         """Evaluate every rule at ``now_ms``; returns the firing and resolved events, in rule order."""
         events = []
-        for rule in rules:
+        results_per_rule = self.engine.run_many([rule.expr for rule in rules], end_ms=now_ms)
+        for rule, results in zip(rules, results_per_rule):
             seen = []
             transitions = []
-            for result in self.engine.run(rule.expr, end_ms=now_ms):
+            for result in results:
                 seen.append(result.key)
                 breached = rule.breached(result.value)
                 transition = self.tracker.observe(rule, result.key, breached, result.value, now_ms)

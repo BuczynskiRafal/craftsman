@@ -79,7 +79,7 @@ class StoreTest(unittest.TestCase):
 V1_DOCUMENT = {
     "version": 1,
     "customers": [{"id": "cus_0001", "name": "Ada", "email": "ada@example.com", "region": "US-CA",
-                   "gateway_ref": "card_ok", "created_on": "2023-11-02"}],
+                   "credit": 0.0, "gateway_ref": "card_ok", "created_on": "2023-11-02"}],
     "subscriptions": [{"id": "sub_0001", "customer_id": "cus_0001", "plan_code": "pro", "status": "active",
                        "period_start": "2024-02-01", "period_end": "2024-03-01", "anchor_day": 1}],
     "invoices": [{

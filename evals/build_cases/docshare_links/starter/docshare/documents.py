@@ -5,9 +5,9 @@ Deletion is two-stage: ``delete_document`` moves a document to the trash
 ``purge_document`` removes it and everything hanging off it for good.
 
 ``move_document`` re-homes a document into another workspace. The document id
-stays the same, but everything that was issued in the source workspace for it
-(document grants, and any other access that was handed out there) is dropped: an
-id or credential from workspace A must never resolve in workspace B.
+stays the same, but access that was issued in the source workspace for it (today:
+document grants) is dropped: an id or credential from workspace A must never
+resolve in workspace B.
 """
 
 from __future__ import annotations
@@ -186,7 +186,9 @@ class DocumentOps:
             self.store.get_workspace(target_workspace_id)
             if target_workspace_id == workspace_id:
                 raise Conflict("document is already in that workspace")
-            # Access issued in the source workspace does not travel.
+            # Access issued in the source workspace does not travel, and it is not
+            # suspended either: it is dropped, so moving the document back later
+            # does not bring it back.
             for key in [k for k, g in self.store.grants.items() if g.document_id == document_id]:
                 del self.store.grants[key]
             doc.workspace_id = target_workspace_id

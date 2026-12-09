@@ -23,7 +23,7 @@ from pathlib import Path
 from shopcart.clock import iso, parse_iso
 from shopcart.errors import ValidationError
 from shopcart.money import format_cents, parse_percent, to_cents
-from shopcart.validation import require_account_id, require_code, require_count, require_sku
+from shopcart.validation import optional_count, require_account_id, require_code, require_count, require_sku
 
 RULE_KINDS = ("percent", "fixed", "bxgy")
 
@@ -118,7 +118,6 @@ def rule_from_dict(data: dict) -> Rule:
         raise ValidationError(f"discount rule without {exc.args[0]!r}: {data!r}") from None
     if not rule_id:
         raise ValidationError("discount rule with an empty id")
-    limit = data.get("per_account_limit")
     return Rule(
         rule_id=rule_id,
         kind=kind,
@@ -132,7 +131,7 @@ def rule_from_dict(data: dict) -> Rule:
         categories=frozenset(data.get("categories", [])),
         accounts=frozenset(require_account_id(a) for a in data.get("accounts", [])),
         min_subtotal_cents=to_cents(data.get("min_subtotal", "0")),
-        per_account_limit=require_count(limit, "per_account_limit") if limit else None,
+        per_account_limit=optional_count(data.get("per_account_limit"), "per_account_limit"),
         starts_at=_time(data, "starts_at"),
         ends_at=_time(data, "ends_at"),
         priority=int(data.get("priority", 100)),

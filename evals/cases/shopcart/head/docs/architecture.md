@@ -22,8 +22,8 @@ reports.py, notifications.py, loyalty.py, wishlist.py: read-only consumers
   one account goes through `AccountCache.scope(account)`; every write of that account clears it.
 - **Lookups**: `Store.load_*` and `AccountDirectory.get` raise `NotFound`; `Catalog.get` returns
   `None` for an unknown sku.
-- **Accounts** are identified by `account_id` (called `user_id` before 1.7; old records and
-  events still carry that name and are read as well).
+- **Accounts** are identified by `account_id` (called `user_id` before 1.7, and `customer` in
+  order events; old records and events still carry those names and are read as well).
 
 ## Events
 

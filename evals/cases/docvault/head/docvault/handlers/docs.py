@@ -65,7 +65,7 @@ def update_document(app, request, workspace, document_id):
     if "body" in data:
         changes["body"] = validation.clean_body(data["body"])
     if "visibility" in data:
-        if document.owner_id != ctx.user.id:
+        if access.effective_level(app.conn, app.cache, ctx.user.id, document) < OWNER:
             raise BadRequest("only the owner can change visibility", field="visibility")
         changes["visibility"] = validation.clean_visibility(data["visibility"])
     if not changes:

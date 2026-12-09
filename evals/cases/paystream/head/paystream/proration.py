@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import datetime as dt
 
-from paystream import money
+from paystream import money, periods
 from paystream.errors import ValidationError
 from paystream.models import InvoiceLine, Plan
 from paystream.periods import Period
@@ -27,7 +27,7 @@ def _check_inside(period: Period, on: dt.date) -> None:
 def days_left(period: Period, on: dt.date) -> int:
     """Days of ``period`` still to be billed for a change on ``on``, ``on`` itself included."""
     _check_inside(period, on)
-    return (period.end - on).days + 1
+    return periods.day_count(on, period.end)
 
 
 def remaining_fraction(period: Period, on: dt.date) -> float:

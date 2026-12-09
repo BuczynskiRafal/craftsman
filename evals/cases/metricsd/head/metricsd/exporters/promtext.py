@@ -72,7 +72,7 @@ def export_rollups(rollups: Dict[SeriesKey, List[RollupRow]], out: TextIO) -> in
         for row in rollups[key]:
             for stat in ROLLUP_STATS:
                 metric = rollup_metric(key[0], stat, row.width)
-                line = f"{metric}{labels} {_format_value(row.stat(stat))} {row.end}"
+                line = f"{metric}{labels} {_format_value(row.stat(stat))} {row.ts}"
                 families.setdefault(metric, []).append(line)
     count = 0
     for metric in sorted(families):

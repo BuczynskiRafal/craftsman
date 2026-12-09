@@ -58,8 +58,12 @@ def describe(template, values):
 
 
 def _shell_command(template, values):
-    """Templates using shell syntax are handed to /bin/sh as one command line."""
-    return ["/bin/sh", "-c", templating.render(template, values)]
+    """Templates using shell syntax are handed to /bin/sh as one command line.
+
+    The template itself comes from the config; every value is quoted for the shell, so a
+    --message or --ref with spaces, quotes or ';' arrives as one word and runs nothing.
+    """
+    return ["/bin/sh", "-c", templating.render(template, values, quote=shlex.quote)]
 
 
 def run_hooks(phase, hooks, values, cwd, env, log=None, stop_on_failure=True):

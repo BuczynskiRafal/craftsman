@@ -1,8 +1,9 @@
 """Per-account usage of discount rules.
 
-Every order that got a discount records one entry ``(account_id, rule_id, order_id)`` per rule.
-A rule's ``per_account_limit`` is checked against :meth:`UsageLedger.count`. Cancelling an order
-gives its uses back (:meth:`UsageLedger.release`).
+Every checkout that got a discount records one entry ``(account_id, rule_id, ref)`` per rule;
+``ref`` names the checkout, so that its uses can be given back together when the order is
+cancelled (:meth:`UsageLedger.release`). A rule's ``per_account_limit`` is checked against
+:meth:`UsageLedger.count`.
 
 The ledger is shared by all request threads and, with a path, by every process using the data
 directory (the web process and CLI runs). Every operation therefore holds ``self._lock`` and a
@@ -54,15 +55,15 @@ class UsageLedger:
         with self._locked():
             return sum(1 for e in self._entries if e["account_id"] == account_id and e["rule_id"] == rule_id)
 
-    def record(self, account_id: str, rule_id: str, order_id: str) -> None:
+    def record(self, account_id: str, rule_id: str, ref: str) -> None:
         with self._locked():
-            self._entries.append({"account_id": account_id, "rule_id": rule_id, "order_id": order_id})
+            self._entries.append({"account_id": account_id, "rule_id": rule_id, "ref": ref})
             self._save()
 
-    def release(self, order_id: str) -> int:
-        """Remove the entries of a cancelled order; returns how many there were."""
+    def release(self, ref: str) -> int:
+        """Remove the entries recorded with ``ref``; returns how many there were."""
         with self._locked():
-            kept = [e for e in self._entries if e["order_id"] != order_id]
+            kept = [e for e in self._entries if e["ref"] != ref]
             released = len(self._entries) - len(kept)
             self._entries = kept
             if released:

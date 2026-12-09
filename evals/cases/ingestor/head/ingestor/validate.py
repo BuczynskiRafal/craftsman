@@ -123,9 +123,14 @@ def validate_stream(
     Every invalid record is passed to ``on_reject`` (or raises with ``on_invalid="fail"``).
     ``start_index`` is the index of the first record, for streams that do not start at the
     beginning of the input.
+
+    Unique fields can only be checked once every value is known, so with unique fields an
+    iterator is read into memory before the first record is yielded.
     """
     if on_invalid not in ON_INVALID:
         raise ConfigError(f"on_invalid must be one of {ON_INVALID}, not {on_invalid!r}")
+    if schema.unique_fields() and isinstance(records, Iterator):
+        records = list(records)
     duplicates = duplicate_unique_values(records, schema) if schema.unique_fields() else {}
     for index, record in enumerate(records, start_index):
         converted, errors = check_record(record, schema)

@@ -1,7 +1,7 @@
 """Workspace membership.
 
 Membership is what every other kind of access is derived from (document grants
-aside): API keys - and anything else a member issues on their own authority - act
+aside): credentials a member issues on their own authority (today: API keys) act
 through the issuing member's *current* role. That is why every membership change
 invalidates the permission cache for the whole workspace, not just for the
 member's own ``user:`` principal: cached resolutions of credentials they issued

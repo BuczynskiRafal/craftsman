@@ -67,6 +67,16 @@ class EngineTests(unittest.TestCase):
     def test_series_without_points_in_window_are_skipped(self) -> None:
         self.assertEqual(self.engine.run("max(cpu[1m])", end_ms=T0 + 10000 * SECOND), [])
 
+    def test_run_many_keeps_the_order_of_the_queries(self) -> None:
+        results = self.engine.run_many(['max(cpu{host="a"}[3m])', 'min(cpu{host="a"}[3m])', "cpu"], T0 + 3 * MINUTE)
+        self.assertEqual([[r.value for r in rs] for rs in results], [[0.6], [0.2], [0.6, 0.1]])
+        self.assertEqual(results[0][0].points, 3)
+
+    def test_run_many_reads_the_store_again_next_time(self) -> None:
+        self.engine.run_many(["max(cpu[3m])"], T0 + 3 * MINUTE)
+        self.store.append(CPU_A, T0 + 2 * MINUTE + SECOND, 5.0)
+        self.assertEqual(self.engine.run_many(['max(cpu{host="a"}[3m])'], T0 + 3 * MINUTE)[0][0].value, 5.0)
+
     def test_str(self) -> None:
         result = self.engine.run('max(cpu{host="a"}[10m])', end_ms=T0 + 10 * MINUTE)[0]
         self.assertEqual(str(result), 'cpu{host="a"} 1')

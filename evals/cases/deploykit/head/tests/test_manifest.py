@@ -45,6 +45,7 @@ class ManifestTests(TargetFixture):
         data = manifest.mark_activated(path, 1_767_225_600)
         self.assertEqual(data["activated_at"], "2026-01-01T00:00:00Z")
         self.assertEqual(manifest.read(path)["activated_at"], "2026-01-01T00:00:00Z")
+        self.assertEqual(manifest.read(path)["id"], "x")
 
     def test_read_missing(self):
         with self.assertRaises(FileNotFoundError):

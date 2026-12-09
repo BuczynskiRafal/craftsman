@@ -14,7 +14,7 @@ House rules (see docs/ARCHITECTURE.md, "Money"):
 * When an amount is taken out of the same parts piece by piece over time, allocate each
   piece against what is still outstanding in each part, not against the original weights.
   The piece that takes out the rest then clears every part exactly instead of leaving
-  one-cent residues behind.
+  one-cent residues behind (``receipts.payment_splits`` does this for payments).
 """
 
 from __future__ import annotations

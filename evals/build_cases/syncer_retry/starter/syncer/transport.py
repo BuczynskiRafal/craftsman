@@ -18,7 +18,9 @@ Server semantics the operations rely on:
   be repeated);
 * ``delete`` of a path that does not exist succeeds (deleting twice is the same as once);
 * ``move`` fails with ``NotFound`` if the source is gone and ``Conflict`` if the target exists;
-* ``append`` adds bytes at the end and returns the new size (repeating it appends again).
+* ``append`` adds bytes at the end and returns the new size (repeating it appends again);
+* a ``ServerBusy`` answer may carry ``retry_after_ms``: the server refuses every request from the
+  account until that time has passed.
 """
 
 from __future__ import annotations

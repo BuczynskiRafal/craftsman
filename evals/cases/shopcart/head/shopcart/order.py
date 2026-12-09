@@ -125,3 +125,9 @@ class Order:
             placed_at=data.get("placed_at", ""),
             history=[dict(step) for step in data.get("history", [])],
         )
+
+    @property
+    def goods_cents(self) -> int:
+        """What the customer paid for the goods: the subtotal after the reduction, without tax
+        and shipping."""
+        return self.subtotal_cents - self.coupon_cents

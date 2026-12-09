@@ -19,6 +19,9 @@ class TemplatingTests(unittest.TestCase):
     def test_none_renders_empty(self):
         self.assertEqual(templating.render("[{ref}]", {"ref": None}), "[]")
 
+    def test_quote_is_applied_to_values(self):
+        self.assertEqual(templating.render("a {ref} {{b}}", {"ref": "x y"}, quote=lambda v: f"<{v}>"), "a <x y> {b}")
+
     def test_unknown_placeholder(self):
         with self.assertRaises(TemplateError):
             templating.render("{nope}", {"release": "r"})

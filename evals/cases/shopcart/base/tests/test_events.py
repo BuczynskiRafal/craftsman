@@ -11,7 +11,7 @@ class EventLogTest(unittest.TestCase):
     def test_append_numbers_events(self):
         log = EventLog(FixedClock())
         first = log.append("cart.created", cart_id="cart-000001", user_id="alice")
-        second = log.append("order.placed", order_id="ord-000001", user_id="alice", total_cents=5)
+        second = log.append("order.placed", order_id="ord-000001", customer="alice", total_cents=5)
         self.assertEqual((first.seq, second.seq), (1, 2))
         self.assertEqual(first.at, "2026-03-02T09:00:00Z")
         self.assertEqual([e.seq for e in log.named("order.placed")], [2])

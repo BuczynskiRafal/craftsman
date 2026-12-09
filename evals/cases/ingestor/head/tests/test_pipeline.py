@@ -98,6 +98,16 @@ class PipelineTest(TempDirTestCase):
         self.assertEqual(data["records_in"], 5)
         self.assertEqual(data["sample"][0]["customer_name"], "Ann")
 
+    def test_failed_run_returns_report_with_error(self):
+        config = self.config(on_invalid="fail", report={"path": "out/report.json"})
+        report = run_pipeline(config)
+        self.assertTrue(report.failed)
+        self.assertIn("record 1", report.error)
+        self.assertEqual([s["errors"] for s in report.stages][:2], [0, 1])
+        self.assertFalse((self.tmp / "out" / "orders.jsonl").exists())
+        data = json.loads((self.tmp / "out" / "report.json").read_text(encoding="utf-8"))
+        self.assertTrue(data["failed"])
+
     def test_missing_input(self):
         config = self.config(input={"path": "nope.csv"})
         with self.assertRaises(ReaderError):

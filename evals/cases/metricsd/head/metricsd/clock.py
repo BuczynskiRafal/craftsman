@@ -9,6 +9,11 @@ from __future__ import annotations
 import time
 
 
+def sleep_ms(ms: int) -> None:
+    """Block for ``ms`` milliseconds."""
+    time.sleep(ms / 1000)
+
+
 class Clock:
     """Source of the current time."""
 

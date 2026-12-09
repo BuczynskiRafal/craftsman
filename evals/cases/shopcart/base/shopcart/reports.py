@@ -43,7 +43,7 @@ def sales_by_customer(events: Iterable[Event]) -> dict[str, dict]:
     for event in placed:
         if event.data["order_id"] in cancelled:
             continue
-        customer = event.data.get("user_id", UNKNOWN_CUSTOMER)
+        customer = event.data.get("customer", UNKNOWN_CUSTOMER)
         entry = result.setdefault(customer, {"orders": 0, "revenue_cents": 0})
         entry["orders"] += 1
         entry["revenue_cents"] += event.data["total_cents"]

@@ -2,6 +2,7 @@ import unittest
 
 from shopcart.errors import ValidationError
 from shopcart.validation import (
+    optional_count,
     parse_quantity_text,
     require_code,
     require_quantity,
@@ -41,6 +42,16 @@ class ValidationTest(unittest.TestCase):
         self.assertEqual(require_region("de"), "DE")
         with self.assertRaises(ValidationError):
             require_region("California")
+
+    def test_optional_count(self):
+        self.assertIsNone(optional_count(None, "limit"))
+        self.assertIsNone(optional_count("", "limit"))
+        self.assertEqual(optional_count(" 3 ", "limit"), 3)
+        self.assertEqual(optional_count(12, "limit"), 12)
+        with self.assertRaises(ValidationError):
+            optional_count("three", "limit")
+        with self.assertRaises(ValidationError):
+            optional_count(-1, "limit")
 
     def test_quantity_text(self):
         self.assertEqual(parse_quantity_text(" 4 "), 4)

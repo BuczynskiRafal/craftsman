@@ -47,7 +47,6 @@ class ApiTest(unittest.TestCase):
             lambda: self.api.add_item(self.bob, cart["cart_id"], "TEA-01", 1),
             lambda: self.api.set_quantity(self.bob, cart["cart_id"], "TEA-01", 0),
             lambda: self.api.remove_item(self.bob, cart["cart_id"], "TEA-01"),
-            lambda: self.api.apply_discount_code(self.bob, cart["cart_id"], "SPRING10"),
             lambda: self.api.remove_discount_code(self.bob, cart["cart_id"], "SPRING10"),
             lambda: self.api.checkout(self.bob, cart["cart_id"]),
         ):
@@ -64,6 +63,8 @@ class ApiTest(unittest.TestCase):
         self.assertEqual((applied.data["account_id"], applied.data["by"]), ("alice", "staff"))
         with self.assertRaises(Forbidden):
             self.api.open_cart(self.bob, on_behalf_of="alice")
+        with self.assertRaises(Forbidden):
+            self.api.apply_discount_code(self.bob, cart["cart_id"], "SPRING10", on_behalf_of="alice")
 
     def test_orders_are_cached_and_cleared(self):
         cart = self.api.open_cart(self.alice)

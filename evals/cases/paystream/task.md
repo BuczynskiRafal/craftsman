@@ -16,8 +16,8 @@ moves the whole service to integer cents and adds credit notes, which support ha
 - The ledger stores one signed integer per leg (debits positive, credits negative); an entry
   balances when its legs sum to zero, and `Ledger.balance` is debits minus credits. `ledger
   balances` now shows the side (Dr/Cr) of each balance.
-- Invoices are booked line by line: each line credits its revenue account and the tax on its
-  share of the invoice after discount, so that a credit note can reverse exactly what its line
+- Invoices are booked line by line: each line credits its revenue account and its share of the
+  invoice's tax (`Invoice.line_taxes`), so that a credit note can reverse exactly what its line
   booked.
 - Data files: the format goes to 2. `Store.load` still reads format 1 files (dollar floats,
   debit/credit legs) and converts them on the fly; the next save writes format 2.
@@ -25,10 +25,12 @@ moves the whole service to integer cents and adds credit notes, which support ha
 ## Credit notes
 
 - `paystream credit-note INVOICE AMOUNT --reason TEXT [--line N]` credits an amount (before tax)
-  against one line of an open or paid invoice; tax is added at the invoice's rate.
+  against one line of an open or paid invoice, plus the matching part of the tax booked on that
+  line.
 - The credit first lowers what the invoice still owes (an invoice credited down to zero is paid);
   the rest goes to the customer's account credit. A line can't be credited more than it was
-  invoiced for, nor an invoice more than its total. Credited invoices can no longer be voided.
+  invoiced for, and credit notes and cash refunds together never give back more than the invoice
+  total. Credited invoices can no longer be voided.
 - Each credit note gets a number from its own yearly sequence (`CN-2024-000001`), is posted to
   the ledger (revenue and tax back, receivable or customer credit down) and is listed by
   `paystream credit-notes [--customer ID]`.

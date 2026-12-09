@@ -2,11 +2,11 @@
 
 * Record ids are short, prefixed and deterministic per service instance
   (``doc-1``, ``ws-2``) so audit logs and tests are readable.
-* Bearer secrets (API keys and anything else that grants access by possession)
-  come from ``new_secret`` and are stored only as ``hash_secret`` digests. The
-  plaintext is returned to the caller exactly once and must never be stored,
-  logged or written to the audit log; use ``fingerprint`` when a log line needs
-  to correlate a secret.
+* Bearer secrets (today: API keys; the rule is about any credential that grants
+  access by possession) come from ``new_secret`` and are stored only as
+  ``hash_secret`` digests. The plaintext is returned to the caller exactly once
+  and must never be stored, logged or written to the audit log; use
+  ``fingerprint`` when a log line needs to correlate a secret.
 """
 
 from __future__ import annotations

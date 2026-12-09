@@ -51,6 +51,7 @@ class CliTest(unittest.TestCase):
         orders = self.ok("orders", "--as", "alice", "--account", "staff")
         self.assertEqual([o["order_id"] for o in orders], [order["order_id"]])
         self.assertEqual(self.ok("report", "products"), [["TEA-01", 3]])
+        self.assertEqual(self.ok("report", "products", "--limit", "1"), [["TEA-01", 3]])
 
     def test_set_zero_removes_line(self):
         cart_id = self.ok("cart", "open", "--account", "alice")["cart_id"]

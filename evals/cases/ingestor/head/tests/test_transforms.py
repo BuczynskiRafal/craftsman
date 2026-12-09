@@ -89,6 +89,12 @@ class NumericTest(unittest.TestCase):
         self.assertEqual(run({"op": "scale", "field": "c", "factor": 2, "offset": 1}, [{"c": "3"}]),
                          [{"c": decimal.Decimal("7")}])
 
+    def test_blank_cells_are_left_alone(self):
+        for spec in ({"op": "round", "field": "p"}, {"op": "scale", "field": "p", "factor": 2},
+                     {"op": "clamp", "field": "p", "max": 1}):
+            with self.subTest(op=spec["op"]):
+                self.assertEqual(run(spec, [{"p": ""}, {"p": "  "}, {}]), [{"p": ""}, {"p": "  "}, {}])
+
     def test_scale_rejects_text(self):
         with self.assertRaises(TransformError):
             run({"op": "scale", "field": "c", "factor": 2}, [{"c": "abc"}])

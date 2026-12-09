@@ -8,17 +8,12 @@ processed once per key.
 ``on_missing`` decides what happens when the key is not in the table: ``"keep"`` keeps the record
 unchanged, ``"null"`` adds the fields with ``None``, ``"drop"`` drops the record and ``"fail"``
 raises :class:`~ingestor.errors.LookupMissError`.
-
-A streaming run can take hours, and lookup tables are often refreshed by another job in the
-meantime. With ``refresh_seconds`` set, :meth:`Enricher.stream` checks the table file at most
-that often and picks up a new version of it.
 """
 
 from __future__ import annotations
 
-import time
 from dataclasses import dataclass, field
-from typing import Callable, Iterable, Iterator, Sequence
+from typing import Iterable, Iterator, Sequence
 
 from . import record as rec
 from .cache import MISSING, LRUCache
@@ -33,7 +28,6 @@ class EnrichStats:
     enriched: int = 0
     missing: int = 0
     dropped: int = 0
-    reloads: int = 0
     missing_keys: list = field(default_factory=list)
 
     def note_missing(self, key: object, limit: int = 20) -> None:
@@ -51,8 +45,6 @@ class Enricher:
         prefix: str = "",
         on_missing: str = "keep",
         cache_size: int = 1024,
-        refresh_seconds: float = 0,
-        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         if on_missing not in ON_MISSING:
             raise ConfigError(f"on_missing must be one of {ON_MISSING}, not {on_missing!r}")
@@ -66,9 +58,6 @@ class Enricher:
         self.on_missing = on_missing
         self._cache = LRUCache(cache_size)
         self.stats = EnrichStats()
-        self.refresh_seconds = refresh_seconds
-        self._clock = clock
-        self._checked_at = clock()
 
     def payload(self, key: object) -> dict | None:
         """Return the fields to add for ``key`` (cached) or ``None`` when the key is unknown."""
@@ -104,7 +93,6 @@ class Enricher:
     def stream(self, records: Iterable[dict]) -> Iterator[dict]:
         """Lazily enrich a stream of records; dropped records are left out."""
         for record in records:
-            self._maybe_refresh()
             new = self.enrich(record)
             if new is not None:
                 yield new
@@ -112,16 +100,6 @@ class Enricher:
     def enrich_all(self, records: Iterable[dict]) -> list[dict]:
         """Enrich every record and return a list; dropped records are left out."""
         return list(self.stream(records))
-
-    def _maybe_refresh(self) -> None:
-        if not self.refresh_seconds:
-            return
-        now = self._clock()
-        if now - self._checked_at < self.refresh_seconds:
-            return
-        self._checked_at = now
-        if self.table.reload_if_changed():
-            self.stats.reloads += 1
 
     def reload(self) -> None:
         """Re-read the lookup table and forget every cached payload."""

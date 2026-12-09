@@ -1,6 +1,6 @@
 import os
 
-from deploykit import activation, manifest, releases
+from deploykit import activation, fsutil, manifest, releases
 from deploykit.errors import ReleaseError
 
 from .support import TargetFixture
@@ -47,7 +47,11 @@ class ReleaseTests(TargetFixture):
         self.assertEqual(info["files"], 1)
 
     def test_release_info_of_a_release_without_manifest(self):
-        self.make_release(self.layout, "20260101000000")
+        path = self.make_release(self.layout, "20260101000000", complete=False)
+        fsutil.atomic_write_json(
+            os.path.join(path, releases.LEGACY_INFO_FILE),
+            {"id": "20260101000000", "target": "web", "created_at": "2026-01-01T00:00:00Z", "user": "ci"},
+        )
         info = releases.release_info(self.layout, "20260101000000")
         self.assertEqual(info["id"], "20260101000000")
         self.assertEqual(info["user"], "ci")

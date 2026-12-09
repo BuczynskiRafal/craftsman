@@ -122,21 +122,21 @@ class ReadRecordsStreamingTest(TempDirTestCase):
 
 
 class RecordSourceTest(TempDirTestCase):
-    def test_csv_lineno_follows_reader(self):
+    def test_csv_position_follows_reader(self):
         path = self.write_text("a.csv", "id\n1\n\n2\n")
         with RecordSource(path) as source:
-            self.assertEqual(source.lineno, 0)
+            self.assertEqual(source.position, 0)
             records = iter(source)
             next(records)
-            self.assertEqual(source.lineno, 2)
+            self.assertEqual(source.position, 2)
             next(records)
-            self.assertEqual(source.lineno, 4)
+            self.assertEqual(source.position, 4)
 
-    def test_jsonl_lineno(self):
+    def test_jsonl_position(self):
         path = self.write_text("a.jsonl", '{"id": 1}\n\n{"id": 2}\n')
         with RecordSource(path) as source:
             self.assertEqual([r["id"] for r in source], [1, 2])
-            self.assertEqual(source.lineno, 3)
+            self.assertEqual(source.position, 3)
 
     def test_skip(self):
         path = self.write_csv("a.csv", ["id"], [[str(i)] for i in range(5)])

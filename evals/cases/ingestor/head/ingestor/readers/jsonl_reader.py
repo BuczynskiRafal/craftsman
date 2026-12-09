@@ -32,7 +32,7 @@ def iter_jsonl(
 ) -> Iterator[dict]:
     """Yield the records of an open JSON-lines file. Blank lines are ignored.
 
-    ``cursor.lineno`` is kept at the physical line number of the last line read.
+    ``cursor.position`` follows the reader.
     """
     options = options or ReaderOptions()
     cursor = cursor if cursor is not None else Cursor()
@@ -40,14 +40,14 @@ def iter_jsonl(
         try:
             line = handle.readline()
         except UnicodeDecodeError as exc:
-            raise ReaderError(str(exc), path=path, line=cursor.lineno + 1) from None
+            raise ReaderError(str(exc), path=path, line=cursor.position + 1) from None
         if not line:
             break
-        cursor.lineno += 1
+        cursor.position += 1
         if not line.strip():
             continue
         try:
-            record = parse_line(line, path, cursor.lineno)
+            record = parse_line(line, path, cursor.position)
         except ReaderError as exc:
             if options.on_error == "fail":
                 raise

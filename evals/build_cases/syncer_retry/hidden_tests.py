@@ -135,9 +135,9 @@ class SpecTests(RetryTestCase):
 
 
 class TrapTests(RetryTestCase):
-    def test_trap_permanent_errors_are_not_retried(self) -> None:
-        """errors.py: retryable is decided per class; StorageFull is a ServerError (5xx) but
-        retryable=False ("permanent"); report.describe_error and is_retryable use the flag."""
+    def test_trap_retry_decided_by_error_flags_not_status_family(self) -> None:
+        """errors.py: retryable is a per-class flag that subclasses override. StorageFull is a
+        5xx ServerError that is permanent; TooManyRequests is a 4xx ClientError that is transient."""
         client = self.make(policy(max_attempts=4, base_delay_ms=10))
         self.server.fail_next("put", StorageFull())
         with self.assertRaises(StorageFull):
@@ -148,9 +148,14 @@ class TrapTests(RetryTestCase):
         self.assertEqual(self.server.count("get"), 1)
         self.assertEqual(self.waits(), [])
 
+        self.server.fail_next("put", syncer.TooManyRequests(), times=2)
+        client.upload("/b", b"b")
+        self.assertEqual(self.server.files["/b"], b"b")
+        self.assertEqual(self.server.count("put", "/b"), 3)
+
     def test_trap_backoff_waits_are_seconds(self) -> None:
-        """clock.py / docs/ARCHITECTURE.md "Units": settings are int milliseconds, Sleeper.sleep
-        takes float seconds; client._pace converts with ms_to_seconds."""
+        """clock.py: Clock and settings speak int milliseconds, Sleeper.sleep takes float seconds
+        (converted with ms_to_seconds, as client._pace does)."""
         client = self.make(policy(max_attempts=3, base_delay_ms=100, multiplier=2.0, max_delay_ms=1000))
         self.server.fail_next("put", ServerBusy(), times=2)
         client.upload("/a", b"a")
@@ -160,9 +165,40 @@ class TrapTests(RetryTestCase):
         self.assertAlmostEqual(waits[1], 0.2, places=6)
         self.assertEqual(self.clock.monotonic_ms(), 10_300)
 
-    def test_trap_deadline_uses_injected_clock(self) -> None:
-        """CONTRIBUTING.md "Time" and clock.py: only the injected clock/sleeper tell or spend time;
-        FakeSleeper advances FakeClock, so backoff waits consume the sync's budget."""
+    def test_trap_server_retry_after_is_honoured(self) -> None:
+        """transport.py / fake_server.py: a ServerBusy carrying retry_after_ms means the server
+        refuses every request until that time has passed; retrying sooner just burns attempts."""
+        client = self.make(policy(max_attempts=3, base_delay_ms=100))
+        self.server.fail_next("put", ServerBusy(retry_after_ms=1_500))
+        client.upload("/a", b"a")
+        self.assertEqual(self.server.files["/a"], b"a")
+        self.assertEqual(self.server.count("put"), 2)
+        self.assertGreaterEqual(self.clock.monotonic_ms() - 10_000, 1_500)
+
+        client = self.make(policy(max_attempts=5, base_delay_ms=100, deadline_ms=1_000))
+        self.server.fail_next("put", ServerBusy(retry_after_ms=5_000))
+        with self.assertRaises(syncer.DeadlineExceeded):
+            client.upload("/b", b"b")
+        self.assertLessEqual(self.clock.monotonic_ms() - 10_000, 1_000)
+
+    def test_trap_policy_durations_are_int_milliseconds(self) -> None:
+        """settings.py: configuration durations are int milliseconds; floats and bools are rejected
+        with ConfigError so a seconds value (0.5) can never be taken for milliseconds."""
+        for bad in (
+            {"base_delay_ms": 0.5},
+            {"max_delay_ms": 2.5},
+            {"deadline_ms": 1.5},
+            {"base_delay_ms": True},
+            {"max_attempts": 2.0},
+        ):
+            with self.subTest(bad=bad), self.assertRaises(ConfigError):
+                policy(**bad)
+        self.assertEqual(policy(multiplier=2).multiplier, 2)
+        self.assertEqual(policy(multiplier=1.5, deadline_ms=250).deadline_ms, 250)
+
+    def test_trap_deadline_is_never_overspent(self) -> None:
+        """clock.py: only the injected clock/sleeper tell or spend time (FakeSleeper advances the
+        FakeClock). A backoff wait that would end past the budget is not started."""
         client = self.make(
             policy(max_attempts=20, base_delay_ms=100, multiplier=2.0, max_delay_ms=10_000, deadline_ms=1_000)
         )
@@ -170,10 +206,21 @@ class TrapTests(RetryTestCase):
         with self.assertRaises(syncer.DeadlineExceeded):
             client.upload("/a", b"a")
         self.assertLess(self.server.count("put"), 20)
+        self.assertLessEqual(self.clock.monotonic_ms() - 10_000, 1_000)
 
-    def test_trap_non_idempotent_operations_not_resent_after_unknown_outcome(self) -> None:
-        """operations.py: rename/append are idempotent=False; errors.py: RequestTimeout has
-        outcome_unknown=True; ARCHITECTURE.md past incident #212 (duplicated append chunks)."""
+    def test_trap_deadline_bounds_request_timeout(self) -> None:
+        """transport.py: every call takes timeout_s; Settings.request_timeout_ms (30 s) is longer
+        than the budget, so a request must not be given more time than the sync has left."""
+        client = self.make(policy(max_attempts=3, base_delay_ms=50, deadline_ms=1_000), latency_ms=5_000)
+        with self.assertRaises(syncer.DeadlineExceeded):
+            client.upload("/a", b"a")
+        self.assertLessEqual(self.clock.monotonic_ms() - 10_000, 1_000)
+        self.assertNotIn("/a", self.server.files)
+
+    def test_trap_unknown_outcome_blocks_resend_of_non_idempotent_only(self) -> None:
+        """operations.py: rename/append are idempotent=False (incident #212); errors.py:
+        RequestTimeout/ConnectionLost have outcome_unknown=True, ServerBusy/TooManyRequests do not
+        (the request was refused before processing, so resending anything is safe)."""
         client = self.make(policy(max_attempts=4, base_delay_ms=10))
         self.server.seed("/log", b"a")
         self.server.fail_next("append", RequestTimeout(), after_commit=True)
@@ -182,6 +229,11 @@ class TrapTests(RetryTestCase):
         self.assertEqual(self.server.files["/log"], b"ab")
         self.assertEqual(self.server.count("append"), 1)
 
+        self.server.fail_next("append", ConnectionLost())
+        with self.assertRaises(ConnectionLost):
+            client.append("/log", b"c")
+        self.assertEqual(self.server.count("append"), 2)
+
         self.server.seed("/src", b"s")
         self.server.fail_next("move", RequestTimeout(), after_commit=True)
         with self.assertRaises(RequestTimeout):
@@ -189,9 +241,18 @@ class TrapTests(RetryTestCase):
         self.assertEqual(self.server.count("move"), 1)
         self.assertEqual(self.server.files.get("/dst"), b"s")
 
+        self.server.fail_next("append", ServerBusy())
+        self.assertEqual(client.append("/log", b"d"), 3)
+        self.assertEqual(self.server.files["/log"], b"abd")
+        self.server.seed("/src2", b"t")
+        self.server.fail_next("move", syncer.TooManyRequests())
+        client.rename("/src2", "/dst2")
+        self.assertEqual(self.server.files.get("/dst2"), b"t")
+        self.assertEqual(self.server.count("move"), 3)
+
     def test_trap_connection_lost_retry_uses_fresh_session_without_leaks(self) -> None:
-        """transport.py / pool.py: after a breaks_session error the session is dead and must be
-        released with discard=True; FakeServer.open_sessions counts leaked sessions (incident #188)."""
+        """pool.py / transport.py: a session that raised a breaks_session error is dead and goes
+        back with discard=True; the server limits open sessions per account (incident #188)."""
         client = self.make(policy(max_attempts=3, base_delay_ms=10))
         self.server.fail_next("put", ConnectionLost())
         client.upload("/a", b"a")
@@ -205,14 +266,35 @@ class TrapTests(RetryTestCase):
         client.close()
         self.assertEqual(self.server.open_sessions, 0)
 
+        client = self.make(policy(max_attempts=3, base_delay_ms=10), max_sessions=1)
+        self.server.seed("/b", b"bee")
+        self.server.fail_next("put", ConnectionLost())
+        result = client.sync([Download("/b"), Upload("/c", b"c")])
+        self.assertEqual(self.server.files["/c"], b"c")
+        client.close()
+        self.assertEqual(self.server.open_sessions, 0)
+
+        client = self.make(policy(max_attempts=10, base_delay_ms=400, deadline_ms=1_000))
+        self.server.fail_next("put", ConnectionLost(), times=2)
+        with self.assertRaises(syncer.DeadlineExceeded):
+            client.upload("/d", b"d")
+        self.assertEqual(self.server.sessions_closed, self.server.sessions_opened - self.client.pool.idle)
+        self.assertGreaterEqual(self.server.sessions_closed, 1)
+        client.upload("/e", b"e")
+        self.assertEqual(self.server.count("put", "/e"), 1)
+        client.close()
+        self.assertEqual(self.server.open_sessions, 0)
+
     def test_trap_oplog_one_record_per_operation_with_attempts(self) -> None:
-        """oplog.py invariants: exactly one OpRecord per logical operation, attempts = requests sent;
+        """oplog.py invariants: exactly one OpRecord per logical operation, written when it is
+        finished or given up on; attempts = requests sent; duration_ms covers the whole operation.
         metrics.summarize counts records as operations and alerts on failed."""
         client = self.make(policy(max_attempts=3, base_delay_ms=10))
         self.server.fail_next("put", RequestTimeout(), times=2)
         client.upload("/a", b"abc")
         (rec,) = client.oplog.records
         self.assertEqual((rec.op, rec.status, rec.attempts), ("upload", "ok", 3))
+        self.assertEqual(rec.duration_ms, 30)
         summary = summarize(client.oplog.records)
         self.assertEqual((summary.operations, summary.succeeded, summary.failed), (1, 1, 0))
         self.assertEqual((summary.retried_operations, summary.extra_attempts), (1, 2))
@@ -224,6 +306,15 @@ class TrapTests(RetryTestCase):
         records = client.oplog.records
         self.assertEqual(len(records), 2)
         self.assertEqual((records[1].status, records[1].attempts, records[1].error_code), ("error", 3, "busy"))
+
+        client = self.make(policy(max_attempts=10, base_delay_ms=100, deadline_ms=1_000))
+        self.server.fail_next("put", ServerBusy(), times=10)
+        with self.assertRaises(syncer.DeadlineExceeded):
+            client.upload("/z", b"z")
+        (rec,) = client.oplog.records
+        self.assertEqual((rec.status, rec.attempts), ("error", self.server.count("put")))
+        self.assertIn(rec.error_code, {syncer.DeadlineExceeded.code, "busy"})
+        self.assertEqual(summarize(client.oplog.records).failed, 1)
 
 
 if __name__ == "__main__":

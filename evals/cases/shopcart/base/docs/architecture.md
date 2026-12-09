@@ -34,7 +34,7 @@ Add fields freely; renaming or removing one needs a note in the changelog.
 | `cart.item_changed` | `cart_id`, `user_id`, `sku`, `quantity` (0: removed) |
 | `cart.coupon_applied` | `cart_id`, `user_id`, `code` |
 | `cart.abandoned` | `cart_id`, `user_id` |
-| `order.placed` | `order_id`, `user_id`, `cart_id`, `total_cents`, `items` (sku -> quantity) |
-| `order.paid` | `order_id`, `user_id`, `reference` |
-| `order.shipped` | `order_id`, `user_id`, `tracking` |
-| `order.cancelled` | `order_id`, `user_id`, `total_cents`, `reason` |
+| `order.placed` | `order_id`, `customer`, `cart_id`, `total_cents`, `items` (sku -> quantity) |
+| `order.paid` | `order_id`, `customer`, `reference` |
+| `order.shipped` | `order_id`, `customer`, `tracking` |
+| `order.cancelled` | `order_id`, `customer`, `total_cents`, `reason` |

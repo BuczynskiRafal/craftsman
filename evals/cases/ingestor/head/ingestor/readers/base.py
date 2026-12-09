@@ -47,15 +47,15 @@ class ReaderOptions:
 class Cursor:
     """The read position of a streaming reader.
 
-    ``lineno`` is the 1-based physical line number of the last line read (0 before the first
-    line). Readers update it as they go, so error messages and callers can tell where in the file
-    the stream currently is.
+    ``position`` is the number of lines the reader has consumed so far (0 before the first line;
+    a CSV record with a quoted line break consumes several). Readers update it as they go, so
+    error messages and callers can tell where in the file the stream currently is.
     """
 
-    __slots__ = ("lineno",)
+    __slots__ = ("position",)
 
     def __init__(self) -> None:
-        self.lineno = 0
+        self.position = 0
 
 
 def _suffixes(path: Path) -> list[str]:

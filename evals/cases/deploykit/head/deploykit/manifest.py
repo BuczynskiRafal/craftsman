@@ -22,9 +22,7 @@ release later does not change it. The manifest supersedes the RELEASE info file;
 created before it only have RELEASE (see releases.release_info()).
 """
 
-import json
 import os
-from pathlib import Path
 
 from . import fsutil
 from .clock import iso
@@ -67,10 +65,7 @@ def read(release_path):
 
 def mark_activated(release_path, at):
     """Record when the release went live by its own deploy (a later rollback to it does not)."""
-    data = read(release_path)
-    data["activated_at"] = iso(at)
-    Path(manifest_path(release_path)).write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    return data
+    return fsutil.update_json(manifest_path(release_path), activated_at=iso(at))
 
 
 def summary(manifest):

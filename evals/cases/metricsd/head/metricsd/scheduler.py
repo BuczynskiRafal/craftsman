@@ -8,13 +8,15 @@ the current time and schedules its next run one interval later. The jobs are:
 ``alerts``     every ``alerts.every`` (only when rules are configured): evaluate the rules
 ``save``       every ``save_every``: write the data file
 
-A job that raises is logged and counted; it neither stops the other jobs nor the loop.
+A job that raises is logged and counted; it neither stops the other jobs nor the loop. Between
+ticks :meth:`Scheduler.run` waits with the ``sleep`` function it was given, which is called with a
+number of milliseconds (``ManualClock.advance`` in tests, :func:`metricsd.clock.sleep_ms` by
+default).
 """
 
 from __future__ import annotations
 
 import logging
-import time
 from dataclasses import dataclass
 from typing import Callable, List, Optional, Sequence, TextIO
 
@@ -24,7 +26,7 @@ from .alerts.notify import Notifier
 from .alerts.rules import AlertRule, load_rules
 from .alerts.silences import read_silences
 from .buckets import bucket_start
-from .clock import Clock
+from .clock import Clock, sleep_ms
 from .config import Config
 from .query.engine import QueryEngine
 from .retention import RetentionReport
@@ -54,7 +56,7 @@ class Scheduler:
         *,
         rollups: Optional[RollupStore] = None,
         rules: Optional[Sequence[AlertRule]] = None,
-        sleep: Callable[[float], None] = time.sleep,
+        sleep: Callable[[int], None] = sleep_ms,
         notify_out: Optional[TextIO] = None,
         log: Optional[logging.Logger] = None,
     ) -> None:
@@ -145,5 +147,5 @@ class Scheduler:
                 break
             now_ms = self.clock.now_ms()
             delay = min(self.next_due(), now_ms + self.config.tick_ms) - now_ms
-            self._sleep(max(delay, 0.0))
+            self._sleep(max(delay, 0))
         return count

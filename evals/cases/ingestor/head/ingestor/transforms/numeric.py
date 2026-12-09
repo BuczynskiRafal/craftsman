@@ -2,7 +2,8 @@
 
 Numbers may arrive as strings (CSV without a schema); they are converted with
 :func:`ingestor.types.convert`. A value that is not a number raises
-:class:`~ingestor.errors.TransformError` naming the field.
+:class:`~ingestor.errors.TransformError` naming the field. A record without a value in the field
+is passed on unchanged.
 """
 
 from __future__ import annotations
@@ -23,6 +24,17 @@ def _number(op: str, name: str, value: Any) -> Any:
         return types.convert("decimal", value)
     except ValueError as exc:
         raise TransformError(f"{op}: field {name!r}: {exc}") from None
+
+
+def _value(op: str, record: dict, name: str) -> Any:
+    """Return the number in field ``name`` of ``record``, or ``None`` when there is nothing to convert.
+
+    Blank CSV cells count as no value, like missing fields, instead of failing the conversion.
+    """
+    value = rec.get_path(record, name)
+    if not value or isinstance(value, str) and not value.strip():
+        return None
+    return _number(op, name, value)
 
 
 class RoundTransform(Transform):
@@ -46,10 +58,11 @@ class RoundTransform(Transform):
         return float(rounded)
 
     def process(self, record: dict) -> dict:
+        number = _value(self.op, record, self.field)
+        if number is None:
+            return record
         new = rec.copy_record(record)
-        value = rec.get_path(new, self.field)
-        if not rec.is_missing(value):
-            rec.set_path(new, self.field, self._round(_number(self.op, self.field, value)))
+        rec.set_path(new, self.field, self._round(number))
         return new
 
 
@@ -71,10 +84,11 @@ class ScaleTransform(Transform):
         return value * self.factor + self.offset
 
     def process(self, record: dict) -> dict:
+        number = _value(self.op, record, self.field)
+        if number is None:
+            return record
         new = rec.copy_record(record)
-        value = rec.get_path(new, self.field)
-        if not rec.is_missing(value):
-            rec.set_path(new, self.field, self._scale(_number(self.op, self.field, value)))
+        rec.set_path(new, self.field, self._scale(number))
         return new
 
 
@@ -95,13 +109,13 @@ class ClampTransform(Transform):
             raise TransformError("clamp: 'min' is greater than 'max'")
 
     def process(self, record: dict) -> dict:
+        number = _value(self.op, record, self.field)
+        if number is None:
+            return record
+        if self.low is not None and number < self.low:
+            number = type(number)(self.low)
+        if self.high is not None and number > self.high:
+            number = type(number)(self.high)
         new = rec.copy_record(record)
-        value = rec.get_path(new, self.field)
-        if not rec.is_missing(value):
-            number = _number(self.op, self.field, value)
-            if self.low is not None and number < self.low:
-                number = type(number)(self.low)
-            if self.high is not None and number > self.high:
-                number = type(number)(self.high)
-            rec.set_path(new, self.field, number)
+        rec.set_path(new, self.field, number)
         return new

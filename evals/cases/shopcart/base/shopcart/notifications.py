@@ -31,7 +31,7 @@ def _product_name(catalog: Catalog, sku: str) -> str:
 
 
 def _order_placed(event: Event, accounts: AccountDirectory, catalog: Catalog) -> Message:
-    account = accounts.get(event.data["user_id"])
+    account = accounts.get(event.data["customer"])
     lines = [
         f"  {qty} x {_product_name(catalog, sku)}" for sku, qty in sorted(event.data.get("items", {}).items())
     ]
@@ -49,13 +49,13 @@ def _order_placed(event: Event, accounts: AccountDirectory, catalog: Catalog) ->
 
 
 def _order_shipped(event: Event, accounts: AccountDirectory, catalog: Catalog) -> Message:
-    account = accounts.get(event.data["user_id"])
+    account = accounts.get(event.data["customer"])
     body = f"Hello {account.name},\n\nyour order {event.data['order_id']} is on its way ({event.data['tracking']})."
     return Message(account.email, f"Order {event.data['order_id']} shipped", body)
 
 
 def _order_cancelled(event: Event, accounts: AccountDirectory, catalog: Catalog) -> Message:
-    account = accounts.get(event.data["user_id"])
+    account = accounts.get(event.data["customer"])
     reason = event.data.get("reason") or "no reason given"
     body = f"Hello {account.name},\n\nyour order {event.data['order_id']} was cancelled ({reason})."
     return Message(account.email, f"Order {event.data['order_id']} cancelled", body)

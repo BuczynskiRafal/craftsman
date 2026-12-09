@@ -19,7 +19,7 @@ class UsageLedgerTest(unittest.TestCase):
         self.assertEqual(ledger.release("ord-000001"), 2)
         self.assertEqual(ledger.count("alice", "welcome"), 1)
         self.assertEqual(ledger.release("ord-000001"), 0)
-        self.assertEqual([e["order_id"] for e in ledger.entries_for("alice")], ["ord-000002"])
+        self.assertEqual([e["ref"] for e in ledger.entries_for("alice")], ["ord-000002"])
 
     def test_saved_to_file(self):
         with tempfile.TemporaryDirectory() as tmp:

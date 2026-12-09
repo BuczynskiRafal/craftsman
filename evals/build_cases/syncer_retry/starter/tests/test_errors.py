@@ -2,6 +2,7 @@ import unittest
 
 from syncer import errors
 from syncer.errors import (
+    ClientError,
     ConfigError,
     ConnectionLost,
     NotFound,
@@ -10,6 +11,7 @@ from syncer.errors import (
     ServerError,
     StorageFull,
     SyncError,
+    TooManyRequests,
     TransportError,
     ValidationError,
     error_code,
@@ -42,6 +44,13 @@ class ErrorFlagTests(unittest.TestCase):
         self.assertIsInstance(exc, ServerError)
         self.assertEqual(exc.status, 507)
         self.assertFalse(exc.retryable)
+
+    def test_rate_limited_is_a_retryable_client_error(self) -> None:
+        exc = TooManyRequests()
+        self.assertIsInstance(exc, ClientError)
+        self.assertEqual((exc.status, exc.code), (429, "rate_limited"))
+        self.assertTrue(is_retryable(exc))
+        self.assertFalse(exc.outcome_unknown)
 
     def test_session_and_outcome_flags(self) -> None:
         self.assertTrue(ConnectionLost.breaks_session)

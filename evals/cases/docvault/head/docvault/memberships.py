@@ -1,14 +1,16 @@
 """Workspace memberships and roles.
 
 The role of a user in a workspace is read on every request, so :func:`get_role` caches it under
-:func:`role_key`; every function here that changes a membership invalidates that key itself.
+:func:`role_key`; every function here that changes a membership invalidates that key itself. The
+role is also an input of the cached document levels (see :func:`docvault.permissions.role_level`),
+so a role change drops those too.
 """
 
 from __future__ import annotations
 
 import sqlite3
 
-from . import db, roles
+from . import access, db, roles
 from .errors import Conflict, NotFound
 from .models import Membership
 
@@ -61,6 +63,7 @@ def set_role(conn: sqlite3.Connection, cache, workspace_id: int, user_id: int, r
     if cursor.rowcount == 0:
         raise NotFound(f"user {user_id} is not a member")
     cache.invalidate(role_key(workspace_id, user_id))
+    access.invalidate_user(cache, user_id)
     return get_membership(conn, workspace_id, user_id)
 
 

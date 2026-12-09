@@ -41,7 +41,7 @@ class Customer:
             "email": self.email,
             "region": self.region,
             "currency": self.currency,
-            "balance": self.balance,
+            "credit": self.balance,
             "gateway_ref": self.gateway_ref,
             "created_on": _iso(self.created_on),
         }
@@ -54,7 +54,7 @@ class Customer:
             email=data["email"],
             region=data["region"],
             currency=data.get("currency", "USD"),
-            balance=int(data.get("balance", 0)),
+            balance=int(data.get("credit", 0)),
             gateway_ref=data.get("gateway_ref", ""),
             created_on=_date(data.get("created_on")),
         )
@@ -204,6 +204,18 @@ class Invoice:
             return [line.amount for line in self.lines]
         shares = money.allocate(self.discount, [max(line.amount, 0) for line in self.lines])
         return [line.amount - share for line, share in zip(self.lines, shares)]
+
+    def line_taxes(self) -> list[int]:
+        """The invoice's tax split over its lines, in proportion to their taxable net amounts.
+
+        Lines that are not taxable get 0. posting.py books the tax line by line with these
+        shares, and credit notes give back (part of) a line's share.
+        """
+        nets = [net if line.taxable else 0 for line, net in zip(self.lines, self.line_nets())]
+        taxable = sum(nets)
+        if not self.tax or not taxable:
+            return [0] * len(self.lines)
+        return [money.prorate(self.tax, net, taxable) for net in nets]
 
     def to_dict(self) -> dict[str, Any]:
         return {

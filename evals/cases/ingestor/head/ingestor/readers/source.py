@@ -19,7 +19,7 @@ class RecordSource(Cursor):
 
     The file is opened when the source is created, so a missing or unreadable file is reported
     before any stage runs. Iterating yields the records in input order, one at a time; the source
-    can be iterated only once. ``lineno`` (see :class:`~ingestor.readers.base.Cursor`) follows
+    can be iterated only once. ``position`` (see :class:`~ingestor.readers.base.Cursor`) follows
     the reader through the file.
     """
 

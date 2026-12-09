@@ -119,10 +119,9 @@ class DiscountEngine:
             if rule not in candidates:
                 candidates.append(rule)
 
-        subtotal = sum(line.line_cents for line in lines)
         remaining = [line.line_cents for line in lines]
         for rule in sorted(candidates, key=_order):
-            if subtotal < rule.min_subtotal_cents:
+            if sum(remaining) < rule.min_subtotal_cents:
                 if rule.code:
                     result.notes.append(
                         f"{rule.code} needs a subtotal of at least {format_cents(rule.min_subtotal_cents)}"

@@ -8,7 +8,7 @@ it; the workspace and everything in it is reported as not found.
 
 | Role | Can |
 | :--- | :-- |
-| `viewer` | read documents visible to it; grants give it at most `read` |
+| `viewer` | read documents visible to it; grants give it at most `read`; documents it owns keep the `owner` level |
 | `editor` | also create documents and upload attachments; grants apply as given |
 | `admin` | also manage members (up to `admin`) and settings, read the workspace audit log, export the workspace; `owner` access to every document |
 | `owner` | also manage owners; a workspace keeps at least one owner |

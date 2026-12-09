@@ -20,8 +20,8 @@ lookup is made *together with* the workspace the caller acts in. An id, token or
 credential that was issued in workspace A must never resolve in workspace B -
 including after `move_document` re-homes a document (its id is stable, so any
 lookup that only uses the document id will happily follow it into the other
-tenant). Anything issued for a document in the source workspace is dropped or
-stops resolving when the document moves.
+tenant). Anything issued for a document in the source workspace is dropped when
+the document moves, for good: moving the document back does not revive it.
 
 ## Principals and authorization
 

@@ -163,10 +163,10 @@ class CommandHookDeployTests(TargetFixture):
     def test_ref_and_message_reach_hooks_and_manifest(self):
         from deploykit.context import DeployOptions
 
-        code = "open('note.txt', 'w').write('{ref}|{message}|{target}|{user}')"
+        code = "open('note.txt', 'w').write('{ref},{message},{target},{user}')"
         target = self.make_target(hooks={"post_deploy": [self.hook(code)]})
         result = self.deploy(target, options=DeployOptions(ref="main", message="Fix totals"))
-        self.assertEqual(self.read(target.layout.current_link, "note.txt"), "main|Fix totals|web|ci")
+        self.assertEqual(self.read(target.layout.current_link, "note.txt"), "main,Fix totals,web,ci")
         info = releases.release_info(target.layout, result.release)
         self.assertEqual((info["ref"], info["message"]), ("main", "Fix totals"))
         self.assertIsNotNone(info["activated_at"])
@@ -230,6 +230,15 @@ class PlanTests(TargetFixture):
         self.assertIn(f"release   {plan.release}", text)
         self.assertIn("4 files", text)
         self.assertIn(f"prune     {first.release}", text)
+
+    def test_execute_on_a_locked_target_discards_the_stage(self):
+        target = self.make_target()
+        deployer = Deployer(target, clock=self.clock, user="ci")
+        plan = deployer.plan()
+        with DeployLock(target.layout.lock_path, self.clock, owner="other"):
+            with self.assertRaises(LockError):
+                deployer.execute(plan)
+        self.assertEqual(staging.leftovers(target.layout), [])
 
     def test_plan_then_execute(self):
         target = self.make_target()

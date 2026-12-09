@@ -16,8 +16,7 @@ LEVELS = ((0, "member"), (500, "silver"), (2000, "gold"))
 def points_for_order(order) -> int:
     if order.status == "cancelled":
         return 0
-    paid_for_goods = order.subtotal_cents - order.coupon_cents
-    return max(paid_for_goods, 0) // 100 * POINTS_PER_UNIT
+    return max(order.goods_cents, 0) // 100 * POINTS_PER_UNIT
 
 
 def balance(orders: Iterable) -> int:

@@ -98,14 +98,14 @@ def _cmd_deploy(cfg, args, out, clock):
     registry = plugins.registry_for(target)
     options = _deploy_options(args)
     deployer = Deployer(target, clock=clock, hooks=registry, options=options)
+    plan = deployer.plan()
     if options.dry_run:
-        plan = deployer.plan()
         try:
             print(plan.describe(), file=out)
         finally:
             deployer.discard(plan)
         return 0
-    result = deployer.deploy()
+    result = deployer.execute(plan)
     print(f"deployed {target.name} release {result.release} ({plural(result.plan.files, 'file')})", file=out)
     if result.pruned:
         print(f"pruned {', '.join(result.pruned)}", file=out)

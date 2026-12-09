@@ -4,15 +4,19 @@ A query is evaluated at an instant ``end_ms``. A selector with a range (``cpu[5m
 covers the window ``[end_ms - range, end_ms)``; a bare selector without a range returns the last
 point of each series inside the lookback window ``[end_ms - lookback, end_ms)``. Series with no
 point in the window are left out of the result. All times are milliseconds.
+
+:meth:`QueryEngine.run_many` evaluates several queries at the same instant, as the alert evaluator
+and ``metricsd query`` do; a window of a series that several of them select is read from the store
+only once.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import List, Optional, Union
+from typing import Dict, List, Optional, Sequence, Tuple, Union
 
 from ..errors import QueryError
-from ..model import SeriesKey, format_key
+from ..model import Point, SeriesKey, format_key
 from ..store import SeriesStore
 from . import functions
 from .parser import Call, Expr, Selector, parse_query
@@ -43,6 +47,15 @@ class QueryEngine:
         self.store = store
         self.lookback_ms = lookback_ms
         self.default_range_ms = default_range_ms
+        self._windows: Optional[Dict[Tuple[SeriesKey, int, int], List[Point]]] = None
+
+    def run_many(self, queries: Sequence[Union[str, Expr]], end_ms: int) -> List[List[QueryResult]]:
+        """Evaluate every query at ``end_ms``; one result list per query, in order."""
+        self._windows = {}
+        try:
+            return [self.run(query, end_ms) for query in queries]
+        finally:
+            self._windows = None
 
     def run(self, query: Union[str, Expr], end_ms: int) -> List[QueryResult]:
         expr = parse_query(query) if isinstance(query, str) else query
@@ -56,10 +69,18 @@ class QueryEngine:
     def _keys(self, selector: Selector) -> List[SeriesKey]:
         return self.store.keys(selector.name, selector.matchers)
 
+    def _range(self, key: SeriesKey, start_ms: int, end_ms: int) -> List[Point]:
+        if self._windows is None:
+            return self.store.range(key, start_ms, end_ms)
+        window = (key, start_ms, end_ms)
+        if window not in self._windows:
+            self._windows[window] = self.store.range(key, start_ms, end_ms)
+        return self._windows[window]
+
     def _instant(self, selector: Selector, end_ms: int) -> List[QueryResult]:
         results = []
         for key in self._keys(selector):
-            points = self.store.range(key, end_ms - self.lookback_ms, end_ms)
+            points = self._range(key, end_ms - self.lookback_ms, end_ms)
             if points:
                 ts, value = points[-1]
                 results.append(QueryResult(key, value, ts, len(points)))
@@ -70,7 +91,7 @@ class QueryEngine:
         start_ms = end_ms - window_ms
         results = []
         for key in self._keys(call.selector):
-            points = self.store.range(key, start_ms, end_ms)
+            points = self._range(key, start_ms, end_ms)
             if not points:
                 continue
             last_ts = points[-1][0]
