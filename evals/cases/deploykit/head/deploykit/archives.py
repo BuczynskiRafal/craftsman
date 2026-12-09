@@ -54,11 +54,12 @@ def _strip(name, count):
     return "/".join(rest)
 
 
-def inspect(path):
+def inspect(path, strip_components=0):
     """Check an archive and count its files without unpacking it (deploy and --dry-run).
 
     Every member name must stay inside the directory the archive is unpacked into, and every
-    member must be a regular file or a directory; anything else raises ArtifactError.
+    member must be a regular file or a directory; anything else raises ArtifactError. Files
+    that ``strip_components`` strips away entirely are not counted, as extract() skips them.
     """
     kind = detect_kind(path)
     files = size = 0
@@ -69,15 +70,17 @@ def inspect(path):
                     _check_name(path, member.name)
                     if not (member.isfile() or member.isdir()):
                         raise ArtifactError(f"{path}: member {member.name!r} is not a regular file or directory")
-                    if member.isfile():
+                    if member.isfile() and _strip(member.name, strip_components) is not None:
                         files += 1
                         size += member.size
         else:
             with zipfile.ZipFile(path) as zf:
                 for info in zf.infolist():
                     _check_name(path, info.filename)
-                    if not info.is_dir():
-                        _check_zip_type(path, info)
+                    if info.is_dir():
+                        continue
+                    _check_zip_type(path, info)
+                    if _strip(info.filename, strip_components) is not None:
                         files += 1
                         size += info.file_size
     except (OSError, tarfile.TarError, zipfile.BadZipFile) as exc:

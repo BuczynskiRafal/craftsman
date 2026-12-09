@@ -46,6 +46,13 @@ class VerifyTests(WorkspaceCase):
         self.assertIn("unexpected archive member: files/../evil",
                       verify_artifact(self.cloud_bundle(extra="files/../evil")).problems)
 
+    def test_manifest_must_come_first(self) -> None:
+        path = self.tmp / "late.zip"
+        with zipfile.ZipFile(self.cloud_bundle()) as src, zipfile.ZipFile(path, "w") as dst:
+            for name in sorted(src.namelist()):
+                dst.writestr(name, src.read(name))
+        self.assertEqual(verify_artifact(path).problems, ["manifest.json is not the first archive member"])
+
     def test_bundle_with_wrong_manifest(self) -> None:
         path = self.tmp / "b.zip"
         with zipfile.ZipFile(path, "w") as zf:

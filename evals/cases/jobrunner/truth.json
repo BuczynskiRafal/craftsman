@@ -8,8 +8,8 @@
       "locations": [
         {
           "file": "jobrunner/executor.py",
-          "start": 174,
-          "end": 174,
+          "start": 163,
+          "end": 163,
           "anchor": "results.append(result)"
         },
         {
@@ -41,19 +41,13 @@
     {
       "id": "jr-2",
       "kind": "contract-break",
-      "summary": "Graph.ready() changed from returning a (possibly empty) list to a generator. The unchanged plan.build_plan detects blocked jobs with `if not ready: raise BlockedError(pending)`; a generator object is always truthy, so for a blocked selection the wave is empty, `pending` never shrinks and the loop never ends. Trigger: `jobrunner plan --only deploy` (or Runner.plan(['deploy'], with_deps=False)) when deploy depends on build and build has not succeeded yet. Consequence: the plan command hangs forever instead of reporting BlockedError.",
+      "summary": "Graph.ready() used to build and return a sorted list; it now returns a generator expression (the annotation, Iterable[Job], is the same in base and head, so only the body shows the change). The unchanged plan.build_plan detects blocked jobs with `ready = graph.ready(done); if not ready: raise BlockedError(pending)`; a generator object is always truthy, so for a blocked selection the wave is empty, `pending` never shrinks and the loop never ends. Trigger: `jobrunner plan --only deploy` (Runner.plan(['deploy'], with_deps=False)) when deploy depends on build and build has not succeeded yet. Consequence: the plan command hangs forever instead of reporting BlockedError.",
       "locations": [
         {
           "file": "jobrunner/graph.py",
-          "start": 109,
-          "end": 109,
-          "anchor": "def ready(self, done: Collection[str], running: Collection[str] = ()) -> Iterator[Job]:"
-        },
-        {
-          "file": "jobrunner/graph.py",
-          "start": 122,
-          "end": 123,
-          "anchor": "yield job"
+          "start": 114,
+          "end": 114,
+          "anchor": "return (self._jobs[name] for _, name in keys"
         },
         {
           "file": "jobrunner/plan.py",
@@ -66,19 +60,25 @@
     {
       "id": "jr-3",
       "kind": "lost-update",
-      "summary": "Every metrics update in the new executor goes through _count/_observe under Executor._lock (Metrics does no locking; metrics.py and CONTRIBUTING require callers to lock), except the retry path in the worker thread, which still calls self.metrics.incr('job.retries') directly. Metrics.incr (unchanged) is a read-modify-write of the counter dict. Trigger: several jobs failing and retrying at the same time on different workers. Consequence: increments are lost, so job.retries in the run record / `run --json` metrics is lower than the retries actually done (RunSummary.retries, computed from attempts, stays correct). Under the GIL the race is rare: a few lost increments out of thousands of concurrent retries without instrumentation, reliably reproducible only with a widened window.",
+      "summary": "Runner.run installs metrics.ErrorCounter (unchanged) on the run's Metrics; it handles job_retry and job_failure and calls Metrics.incr('errors.<type>'). The PR moves those hooks onto the worker threads (hooks.py docstring: handlers must protect their own state; CONTRIBUTING: the built-in hooks lock themselves, Metrics does not and every update in the executor goes through Executor._lock) and adds locks to ProgressPrinter and EventLog, but ErrorCounter still updates the shared Metrics without any lock, concurrently with other workers and with Executor._count. Metrics.incr is a read-modify-write of the counter dict. Trigger: several jobs failing with the same error type at the same time on different workers (a network outage: TimeoutError everywhere). Consequence: increments are lost, so errors.TimeoutError in the run record / `run --json` metrics is lower than the failed attempts (job.retries, counted under the lock, stays exact). Under the GIL the race is rare: a handful of lost increments per thousands of concurrent failures, reliably reproducible with a widened window.",
       "locations": [
         {
-          "file": "jobrunner/executor.py",
-          "start": 250,
-          "end": 250,
-          "anchor": "self.metrics.incr(\"job.retries\")"
+          "file": "jobrunner/metrics.py",
+          "start": 90,
+          "end": 93,
+          "anchor": "self.metrics.incr(f\"errors.{kind}\")"
         },
         {
           "file": "jobrunner/metrics.py",
-          "start": 34,
-          "end": 35,
+          "start": 35,
+          "end": 36,
           "anchor": "self._counters[name] = self.counter(name) + value"
+        },
+        {
+          "file": "jobrunner/runner.py",
+          "start": 105,
+          "end": 106,
+          "anchor": "errors.install(self.hooks)"
         }
       ]
     },
@@ -95,8 +95,8 @@
         },
         {
           "file": "jobrunner/state.py",
-          "start": 114,
-          "end": 114,
+          "start": 126,
+          "end": 126,
           "anchor": "entry[\"status\"] = Status.RUNNING.value"
         },
         {
@@ -116,77 +116,101 @@
     {
       "id": "jr-5",
       "kind": "resource-leak",
-      "summary": "StateFile.checkpoint() acquires the state lock with a timeout and releases it after the write without try/finally. When the write raises OSError (disk full, permission denied, state directory not creatable), Executor._maybe_checkpoint only logs a warning and the run goes on, but the lock stays held. Consequence: the next mark_running/set_result (worker threads) or set_result for a skipped job (scheduler thread) blocks forever and the whole run hangs.",
+      "summary": "StateFile.checkpoint() holds the state lock with the new _holding() helper, a @contextmanager generator that acquires the lock, yields, and releases it after the yield without try/finally. When the write inside the `with` block raises (OSError: disk full, permission denied, state directory not creatable), contextlib throws the exception into the generator at the yield and lock.release() never runs. Executor._maybe_checkpoint only logs a warning for the failed checkpoint and the run goes on, but the lock stays held. Consequence: the next mark_running/set_result (worker threads) or set_result for a skipped job (scheduler thread) blocks forever and the whole run hangs.",
       "locations": [
         {
           "file": "jobrunner/state.py",
-          "start": 163,
-          "end": 166,
-          "anchor": "self._lock.release()"
+          "start": 37,
+          "end": 42,
+          "anchor": "yield acquired"
+        },
+        {
+          "file": "jobrunner/state.py",
+          "start": 181,
+          "end": 184,
+          "anchor": "with _holding(self._lock, self.lock_timeout) as acquired:"
         }
       ]
     },
     {
       "id": "jr-6",
       "kind": "non-atomic-write",
-      "summary": "Checkpoints write the state file with fsutil.write_json (open 'w' truncates, then writes in place) instead of fsutil.atomic_write_json, which the project requires for every file it reads back (fsutil docstring, CONTRIBUTING, state.py docstring) and which save() still uses. Trigger: a kill/crash or ENOSPC during a checkpoint, which now happens repeatedly during every run. Consequence: an empty or truncated state.json; StateFile.load raises 'corrupt state file', so `run --resume` and `status` fail and the statuses of all jobs, including earlier runs, are lost.",
+      "summary": "Checkpoints (StateFile._write) dump the JSON into tempfile.NamedTemporaryFile(), which is created in the system temp directory, not next to the state file, and then shutil.move() it over the state file. When the temp directory is on another filesystem (the common case: /tmp is a tmpfs, the state is in the project's .jobrunner/), os.rename fails with EXDEV and shutil.move falls back to copying: state.json is opened with truncation and rewritten in place. The project requires atomic writes (temp file in the same directory + os.replace, fsutil.atomic_write_json) for every file it reads back (fsutil docstring, CONTRIBUTING, state.py docstring) and save() still uses it. Trigger: a kill/crash or ENOSPC during a checkpoint, which now happens repeatedly during every run; also `jobrunner status` while a run is in progress can read a half-written file. Consequence: an empty or truncated state.json; StateFile.load raises 'corrupt state file', so `run --resume` and `status` fail and the statuses of all jobs, including earlier runs, are lost.",
       "locations": [
         {
           "file": "jobrunner/state.py",
-          "start": 137,
-          "end": 138,
-          "anchor": "fsutil.write_json(self.path, data)"
+          "start": 154,
+          "end": 156,
+          "anchor": "shutil.move(fh.name, self.path)"
         }
       ]
     },
     {
       "id": "jr-7",
       "kind": "swallowed-error",
-      "summary": "In the scheduler loop an exception from future.result() is logged and dropped with `continue`: the job is neither settled nor re-raised. Exceptions there come from the worker outside the job function, above all HookError from a strict hook on job_start/job_success/job_failure, which by contract (hooks.py, executor docstring) must abort the run (CLI exit 2). Trigger: --strict-hooks with a job_success hook that raises. Consequence: the job is never recorded as settled, Graph.ready yields it again and it is resubmitted; the run never ends and the job (e.g. a deploy) is executed over and over.",
+      "summary": "The new Executor._attempt() fires the job_start hooks and then calls the job function, and _run_job calls it inside the `try: ... except Exception` that is meant for exceptions of the job function (base fired job_start before the try). A HookError from a strict job_start hook is therefore caught there: it is treated as a failed attempt, retried by the job's retry policy, and finally recorded as a FAILED result with the HookError as error text, while the run goes on. By contract (hooks.py, executor docstring, CONTRIBUTING 'Errors') a strict hook failure aborts the run and propagates (CLI exit 2). Trigger: --strict-hooks with a job_start hook that raises (an approval/audit hook that must pass before a deploy). Consequence: the strict hook error is swallowed into a job failure, the hook is called again for every retry, and the other jobs of the run keep running; exit code 1 instead of 2.",
       "locations": [
         {
           "file": "jobrunner/executor.py",
-          "start": 111,
-          "end": 113,
-          "anchor": "except Exception:"
+          "start": 258,
+          "end": 261,
+          "anchor": "self.hooks.fire(\"job_start\", run_id=ctx.run_id, job=job, attempt=ctx.attempt)"
+        },
+        {
+          "file": "jobrunner/executor.py",
+          "start": 234,
+          "end": 236,
+          "anchor": "output = self._attempt(job, ctx)"
         }
       ]
     },
     {
       "id": "jr-8",
       "kind": "exhausted-iterator",
-      "summary": "_schedule passes the `ready` generator (Graph.ready now yields) to _log_round, which, when DEBUG logging is enabled, consumes it with ', '.join(job.name for job in ready); the following `for job in ready` then gets nothing. Trigger: `jobrunner -vv run` (logutil maps -vv to DEBUG). Consequence: no job is ever submitted, the loop ends at once and _finish_unreached marks every job CANCELLED; the run does nothing and exits 1.",
+      "summary": "_run_job takes `delays = policy.delays()` and gets the wait before each retry with `next(delays, None)` (None meaning no retry left). RetryPolicy.delays() (unchanged retry.py) is a generator. When DEBUG logging is enabled, the new debug line at the start of the job builds its backoff text with ', '.join(... for delay in delays), which exhausts the generator; every later next(delays, None) returns None. Trigger: `jobrunner -vv run` (logutil maps -vv to DEBUG), i.e. exactly when someone debugs a flaky job. Consequence: no job is ever retried; a job that would succeed on its second or third attempt fails after the first one.",
       "locations": [
         {
           "file": "jobrunner/executor.py",
-          "start": 142,
-          "end": 144,
-          "anchor": "self._log_round(ready, running)"
+          "start": 215,
+          "end": 218,
+          "anchor": "for delay in delays"
         },
         {
           "file": "jobrunner/executor.py",
-          "start": 156,
-          "end": 157,
-          "anchor": "names = \", \".join(job.name for job in ready) or \"-\""
+          "start": 239,
+          "end": 239,
+          "anchor": "next(delays, None)"
+        },
+        {
+          "file": "jobrunner/retry.py",
+          "start": 44,
+          "end": 47,
+          "anchor": "yield self.delay_for(attempt)"
         }
       ]
     },
     {
       "id": "jr-9",
       "kind": "unit-mismatch",
-      "summary": "config.checkpoint_interval is in milliseconds (default 2000; config docstring and docs/configuration.md), but Runner passes it unchanged as Executor(checkpoint_interval=...), which is in seconds (executor docstring, default 2.0; CONTRIBUTING: durations are seconds). Trigger: any run through the Runner/CLI with the default configuration. Consequence: checkpoints happen at most every 2000 s (33 min), so ordinary runs are never checkpointed and a crash still loses all progress, defeating `--resume` after an interrupted run.",
+      "summary": "config.checkpoint_interval is in milliseconds (docs/configuration.md; default 2000), but Runner passes it unchanged as Executor(checkpoint_interval=...), which is in seconds (executor docstring, default 2.0; CONTRIBUTING and the config docstring: durations are seconds). Trigger: any run through the Runner/CLI with the default configuration. Consequence: checkpoints happen at most every 2000 s (33 min), so ordinary runs are never checkpointed and a crash still loses all progress, defeating `--resume` after an interrupted run.",
       "locations": [
         {
           "file": "jobrunner/runner.py",
-          "start": 114,
-          "end": 114,
+          "start": 116,
+          "end": 116,
           "anchor": "checkpoint_interval=self.config.checkpoint_interval,"
         },
         {
           "file": "jobrunner/config.py",
-          "start": 33,
-          "end": 33,
+          "start": 32,
+          "end": 32,
           "anchor": "checkpoint_interval: int = 2000"
+        },
+        {
+          "file": "docs/configuration.md",
+          "start": 17,
+          "end": 17,
+          "anchor": "milliseconds between two checkpoints"
         }
       ]
     }
@@ -210,8 +234,8 @@
       "locations": [
         {
           "file": "jobrunner/executor.py",
-          "start": 184,
-          "end": 185,
+          "start": 173,
+          "end": 174,
           "anchor": "future.cancel()"
         }
       ]
@@ -234,8 +258,8 @@
       "locations": [
         {
           "file": "jobrunner/executor.py",
-          "start": 200,
-          "end": 200,
+          "start": 189,
+          "end": 189,
           "anchor": "self._last_checkpoint = now"
         }
       ]

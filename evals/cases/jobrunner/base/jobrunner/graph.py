@@ -105,11 +105,8 @@ class Graph:
     def _key(self, name: str) -> tuple[int, int]:
         return (-self._jobs[name].priority, self._index[name])
 
-    def ready(self, done: Collection[str]) -> list[Job]:
-        """Jobs not in ``done`` whose dependencies are all in ``done``, in scheduling order.
-
-        Returns an empty list when nothing can start, which callers use to detect blocked jobs.
-        """
+    def ready(self, done: Collection[str]) -> Iterable[Job]:
+        """Jobs not in ``done`` whose dependencies are all in ``done``, in scheduling order."""
         found = [
             job
             for job in self._jobs.values()

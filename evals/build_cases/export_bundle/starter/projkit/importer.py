@@ -1,15 +1,7 @@
 """Importers: create a project in a workspace from an artifact.
 
-Conventions (docs/ARCHITECTURE.md, "Artifacts"):
-
-1. Check the manifest with ``manifest.validate_manifest`` before anything else.
-2. Treat every path in the artifact as hostile: write files only through
-   ``paths.confine(<project root>, rel)``, and only below ``notes/``/``assets/``.
-3. Verify each file's size and sha256 against the manifest.
-4. Build the project in ``Workspace.begin_staging()`` and ``commit_staged`` it
-   at the end; on any error ``abort_staging`` so nothing half-imported remains.
-5. Settings arrive redacted; drop the placeholders with ``redact.strip_redacted``.
-6. The imported project gets a fresh id in the target workspace.
+Artifacts come from other machines and other people (see docs/ARCHITECTURE.md);
+everything in them is untrusted until checked.
 """
 
 from __future__ import annotations

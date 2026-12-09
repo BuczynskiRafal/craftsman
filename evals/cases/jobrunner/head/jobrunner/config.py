@@ -1,8 +1,7 @@
 """Configuration: ``jobrunner.json`` next to the jobfile, then ``JOBRUNNER_*`` variables.
 
 Every key is optional (see docs/configuration.md). Relative paths are relative to the directory
-of the configuration file (or the working directory when there is none). Durations are seconds,
-except ``checkpoint_interval`` (milliseconds between two state checkpoints during a run).
+of the configuration file (or the working directory when there is none). Durations are seconds.
 """
 
 from __future__ import annotations

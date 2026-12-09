@@ -158,7 +158,7 @@ class Project:
 
     @property
     def settings(self) -> dict[str, Any]:
-        """A deep copy of the raw settings (secrets included; see redact.py)."""
+        """A deep copy of the raw settings (secrets and the machine-local block included; see redact.py)."""
         return copy.deepcopy(self._doc["settings"])
 
     def document(self) -> dict[str, Any]:

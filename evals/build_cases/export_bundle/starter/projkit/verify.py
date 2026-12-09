@@ -6,7 +6,11 @@ Supported artifacts (detected by content, not by file extension):
 * Bundles: a zip archive with ``manifest.json`` (kind ``bundle``) at the root and
   each project file stored as ``files/<path>``. Bundles are what projkit cloud's
   "Download project" button produces, so users run ``projkit verify`` on them
-  before importing.
+  before importing. ``manifest.json`` must be the *first* member: the cloud's
+  upload endpoint and the mobile app read the archive as a stream and decide
+  from the manifest alone whether to accept it (schema, size, file list) before
+  the rest has arrived. Directory entries (``files/notes/``) may appear and are
+  ignored.
 
 A report lists every problem found; ``ok`` is true when there are none.
 """
@@ -54,6 +58,8 @@ def verify_bundle(path: Path, report: VerifyReport) -> None:
             if BUNDLE_MANIFEST not in names:
                 report.problems.append("manifest.json missing")
                 return
+            if names[0] != BUNDLE_MANIFEST:
+                report.problems.append("manifest.json is not the first archive member")
             manifest = validate_manifest(loads(zf.read(BUNDLE_MANIFEST), what="manifest.json"), kind="bundle")
             expected = {BUNDLE_MANIFEST}
             for entry in manifest["files"]:

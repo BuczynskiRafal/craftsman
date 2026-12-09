@@ -27,26 +27,32 @@
       "locations": [
         {
           "file": "deploykit/archives.py",
-          "start": 121,
-          "end": 124,
+          "start": 124,
+          "end": 127,
           "anchor": "target = os.path.join(dest, name)"
         },
         {
           "file": "deploykit/archives.py",
-          "start": 142,
-          "end": 144,
+          "start": 145,
+          "end": 147,
           "anchor": "target = os.path.join(dest, name)"
         },
         {
           "file": "deploykit/archives.py",
-          "start": 68,
-          "end": 69,
+          "start": 54,
+          "end": 54,
+          "anchor": "return \"/\".join(rest)"
+        },
+        {
+          "file": "deploykit/archives.py",
+          "start": 69,
+          "end": 70,
           "anchor": "_check_name(path, member.name)"
         },
         {
           "file": "deploykit/archives.py",
-          "start": 101,
-          "end": 105,
+          "start": 104,
+          "end": 108,
           "anchor": "The archive must have passed inspect()"
         }
       ]
@@ -83,8 +89,8 @@
         },
         {
           "file": "deploykit/deploy.py",
-          "start": 151,
-          "end": 151,
+          "start": 154,
+          "end": 154,
           "anchor": "artifact = artifacts.build_artifact(ctx, stage, rid)"
         }
       ]
@@ -96,21 +102,27 @@
       "locations": [
         {
           "file": "deploykit/deploy.py",
-          "start": 211,
-          "end": 211,
+          "start": 214,
+          "end": 214,
           "anchor": "path = self._install(plan)"
         },
         {
           "file": "deploykit/deploy.py",
-          "start": 224,
-          "end": 226,
+          "start": 227,
+          "end": 229,
           "anchor": "if path is not None and not activated:"
         },
         {
           "file": "deploykit/deploy.py",
-          "start": 252,
-          "end": 252,
+          "start": 255,
+          "end": 255,
           "anchor": "archives.extract(plan.archive, path, self.target.strip_components)"
+        },
+        {
+          "file": "deploykit/archives.py",
+          "start": 113,
+          "end": 116,
+          "anchor": "raise ArtifactError(f\"cannot unpack {path}: {exc}\") from None"
         }
       ]
     },
@@ -121,15 +133,15 @@
       "locations": [
         {
           "file": "deploykit/archives.py",
-          "start": 108,
-          "end": 108,
+          "start": 111,
+          "end": 111,
           "anchor": "os.makedirs(dest, exist_ok=True)"
         },
         {
           "file": "deploykit/deploy.py",
-          "start": 249,
-          "end": 249,
-          "anchor": "path = self.layout.release_path(plan.release)"
+          "start": 256,
+          "end": 256,
+          "anchor": "return path"
         },
         {
           "file": "deploykit/rollback.py",
@@ -165,8 +177,8 @@
       "locations": [
         {
           "file": "deploykit/deploy.py",
-          "start": 232,
-          "end": 237,
+          "start": 235,
+          "end": 240,
           "anchor": "result.duration = self.watch.elapsed()"
         },
         {
@@ -177,8 +189,8 @@
         },
         {
           "file": "deploykit/deploy.py",
-          "start": 286,
-          "end": 286,
+          "start": 289,
+          "end": 289,
           "anchor": "duration=self.watch.elapsed()"
         },
         {
@@ -196,8 +208,8 @@
       "locations": [
         {
           "file": "deploykit/deploy.py",
-          "start": 178,
-          "end": 178,
+          "start": 181,
+          "end": 181,
           "anchor": "\"release_path\": os.path.relpath(self.layout.release_path(plan.release), self.layout.root),"
         },
         {
@@ -227,8 +239,8 @@
         },
         {
           "file": "deploykit/deploy.py",
-          "start": 137,
-          "end": 137,
+          "start": 140,
+          "end": 140,
           "anchor": "previous = releases.current_release(self.layout)"
         }
       ]
@@ -253,7 +265,7 @@
       "locations": [
         {
           "file": "deploykit/archives.py",
-          "start": 50,
+          "start": 52,
           "end": 53,
           "anchor": "if not rest or rest == [\"\"]:"
         }
@@ -277,8 +289,8 @@
       "locations": [
         {
           "file": "deploykit/deploy.py",
-          "start": 270,
-          "end": 273,
+          "start": 273,
+          "end": 276,
           "anchor": "if failures and stop:"
         }
       ]

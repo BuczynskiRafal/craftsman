@@ -11,7 +11,7 @@
 - Job hooks fire on the worker thread of the job; `HookManager`, `ProgressPrinter` and `EventLog`
   are thread-safe. Results and event log records name the worker.
 - `JobContext.should_stop()` tells a long job that the run is stopping (fail fast).
-- `Graph.ready()` takes the running jobs and yields the jobs that can start.
+- `Graph.ready()` takes the running jobs and leaves them out.
 
 ## 1.6.0
 
@@ -19,6 +19,7 @@
   dependency that is neither selected nor done is reported as blocked.
 - `history --export FILE` writes the results of a job as JSON.
 - `EventLog` hook (`event_log` in the configuration) for dashboards.
+- Run records count failed attempts by exception type (`errors.TimeoutError`, ...).
 
 ## 1.5.0
 

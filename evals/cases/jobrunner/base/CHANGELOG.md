@@ -6,6 +6,7 @@
   dependency that is neither selected nor done is reported as blocked.
 - `history --export FILE` writes the results of a job as JSON.
 - `EventLog` hook (`event_log` in the configuration) for dashboards.
+- Run records count failed attempts by exception type (`errors.TimeoutError`, ...).
 
 ## 1.5.0
 

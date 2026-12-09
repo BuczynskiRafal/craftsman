@@ -106,21 +106,12 @@ class Graph:
     def _key(self, name: str) -> tuple[int, int]:
         return (-self._jobs[name].priority, self._index[name])
 
-    def ready(self, done: Collection[str], running: Collection[str] = ()) -> Iterator[Job]:
-        """Jobs not in ``done`` or ``running`` whose dependencies are all in ``done``.
-
-        Yields them in scheduling order. The scheduler asks again every time a job finishes, so
-        the candidates are computed lazily and the order key once per call.
+    def ready(self, done: Collection[str], running: Collection[str] = ()) -> Iterable[Job]:
+        """Jobs not in ``done`` or ``running`` whose dependencies are all in ``done``, in
+        scheduling order. The executor passes the jobs it has started as ``running``.
         """
-        keys = sorted(
-            (self._key(name), name)
-            for name, job in self._jobs.items()
-            if name not in done and name not in running
-        )
-        for _, name in keys:
-            job = self._jobs[name]
-            if all(dep in done for dep in job.deps):
-                yield job
+        keys = sorted((self._key(name), name) for name in self._jobs if name not in done and name not in running)
+        return (self._jobs[name] for _, name in keys if all(dep in done for dep in self._jobs[name].deps))
 
     def remaining(self, done: Collection[str]) -> list[str]:
         """Names of the jobs not in ``done``, in declaration order."""

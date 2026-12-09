@@ -131,6 +131,15 @@ class ExtractTests(unittest.TestCase):
         zinfo = archives.inspect(make_zip(os.path.join(self.tmp, "app.zip"), FILES))
         self.assertEqual(zinfo.files, 3)
 
+    def test_inspect_counts_what_strip_keeps(self):
+        files = dict(FILES, LICENSE=b"MIT\n")
+        path = make_tar(os.path.join(self.tmp, "app.tgz"), files)
+        self.assertEqual(archives.inspect(path).files, 4)
+        self.assertEqual(archives.inspect(path, 1).files, 3)
+        self.assertEqual(archives.extract(path, self.dest, 1), 3)
+        zpath = make_zip(os.path.join(self.tmp, "app.zip"), files)
+        self.assertEqual(archives.inspect(zpath, 1).files, 3)
+
 
 if __name__ == "__main__":
     unittest.main()

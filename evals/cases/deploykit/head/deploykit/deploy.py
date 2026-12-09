@@ -130,7 +130,10 @@ class Deployer:
             raise ReleaseError(f"release {rid} already exists; deploys are limited to one per second")
         try:
             self.hooks.fire("pre_build", **ctx.payload(rid))
-            info = archives.inspect(ctx.options.artifact) if ctx.options.artifact else None
+            if ctx.options.artifact:
+                info = archives.inspect(ctx.options.artifact, self.target.strip_components)
+            else:
+                info = None
         except DeployError as exc:
             self._failed(rid, str(exc))
             raise

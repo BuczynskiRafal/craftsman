@@ -22,7 +22,7 @@ from __future__ import annotations
 import logging
 import threading
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
-from typing import Any, Collection, Iterable
+from typing import Any, Collection
 
 from jobrunner.clock import Clock, SystemClock
 from jobrunner.context import JobContext
@@ -106,11 +106,7 @@ class Executor:
                         if future.cancelled():
                             self._settle(JobResult.cancelled(name, self.clock.now()), run_id, results)
                             continue
-                        try:
-                            result = future.result()
-                        except Exception:
-                            log.exception("worker running %s stopped", name)
-                            continue
+                        result = future.result()
                         self._settle(result, run_id, results)
                         if result.status is Status.FAILED and self.fail_fast:
                             self._stop_run(futures)
@@ -139,9 +135,7 @@ class Executor:
             with self._lock:
                 settled = set(self._outcome) | self._unsatisfied
             running = set(futures.values())
-            ready = self.graph.ready(settled, running=running)
-            self._log_round(ready, running)
-            for job in ready:
+            for job in self.graph.ready(settled, running=running):
                 blocker = self._blocker(job)
                 if blocker is not None:
                     reason = f"dependency {blocker} did not succeed"
@@ -151,11 +145,6 @@ class Executor:
                 with self._lock:
                     upstream = {dep: self._outputs.get(dep) for dep in job.deps}
                 futures[pool.submit(self._run_job, job, run_id, upstream)] = job.name
-
-    def _log_round(self, ready: Iterable[Job], running: set[str]) -> None:
-        if log.isEnabledFor(logging.DEBUG):
-            names = ", ".join(job.name for job in ready) or "-"
-            log.debug("ready: %s; running: %s", names, ", ".join(sorted(running)) or "-")
 
     def _blocker(self, job: Job) -> str | None:
         """The first dependency of ``job`` that did not succeed (or is unknown), else None."""
@@ -223,6 +212,10 @@ class Executor:
         if self.state is not None:
             self.state.mark_running(job.name, run_id)
         self._count("jobs.started")
+        delays = policy.delays()
+        if log.isEnabledFor(logging.DEBUG):
+            backoff = ", ".join(f"{delay:g}s" for delay in delays) or "none"
+            log.debug("%s starts on %s (attempts: %d, backoff: %s)", job.name, worker, policy.max_attempts, backoff)
         attempt = 0
         while True:
             attempt += 1
@@ -237,17 +230,16 @@ class Executor:
                 worker=worker,
                 stop=self._stop,
             )
-            self.hooks.fire("job_start", run_id=run_id, job=job, attempt=attempt)
             t0 = self.clock.monotonic()
             try:
-                output = job.func(ctx)
+                output = self._attempt(job, ctx)
             except Exception as exc:
                 self._observe("job.duration", self.clock.monotonic() - t0)
                 error = describe_error(exc)
-                if job.retry.should_retry(attempt, exc) and not self._stop.is_set():
-                    delay = policy.delay_for(attempt)
+                delay = next(delays, None) if policy.should_retry(attempt, exc) else None
+                if delay is not None and not self._stop.is_set():
                     log.info("job %s attempt %d failed (%s), retrying in %.1fs", job.name, attempt, error, delay)
-                    self.metrics.incr("job.retries")
+                    self._count("job.retries")
                     self.hooks.fire("job_retry", run_id=run_id, job=job, attempt=attempt, delay=delay, error=error)
                     self.clock.sleep(delay)
                     continue
@@ -262,6 +254,11 @@ class Executor:
             self._count("jobs.succeeded")
             self.hooks.fire("job_success", run_id=run_id, job=job, result=result)
             return result
+
+    def _attempt(self, job: Job, ctx: JobContext) -> Any:
+        """One attempt of ``job``: the ``job_start`` hooks, then the job function."""
+        self.hooks.fire("job_start", run_id=ctx.run_id, job=job, attempt=ctx.attempt)
+        return job.func(ctx)
 
     def _finish(self, job: Job, run_id: str, result: JobResult) -> None:
         """Record the result in the state before the hooks see it (see CONTRIBUTING.md)."""

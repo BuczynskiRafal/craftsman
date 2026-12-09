@@ -33,6 +33,7 @@ class WorkspaceCase(unittest.TestCase):
             settings={
                 "theme": "dark",
                 "sync": {"endpoint": "https://sync.example.invalid", "api_token": "tok-live-123"},
+                "local": {"cache_dir": "/home/ana/.cache/projkit", "device_id": "dev-4471"},
             },
         )
         project.write_note("day-1.md", "# Day 1\n\nArrived at the station.\n")

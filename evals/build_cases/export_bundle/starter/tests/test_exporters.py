@@ -24,6 +24,8 @@ class ExportJsonTests(WorkspaceCase):
         doc = json.loads(raw)
         self.assertEqual(doc["manifest"]["settings"]["sync"]["api_token"], REDACTED)
         self.assertEqual(doc["manifest"]["settings"]["theme"], "dark")
+        self.assertNotIn("local", doc["manifest"]["settings"])
+        self.assertNotIn("dev-4471", raw)
 
     def test_reproducible(self) -> None:
         project = self.sample_project()

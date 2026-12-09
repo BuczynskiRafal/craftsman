@@ -49,7 +49,7 @@ class GraphTests(unittest.TestCase):
         self.assertEqual([j.name for j in graph.ready(set())], ["fetch"])
         self.assertEqual([j.name for j in graph.ready({"fetch"})], ["left", "right"])
         self.assertEqual([j.name for j in graph.ready({"fetch", "left"})], ["right"])
-        self.assertEqual(graph.ready({"fetch", "left", "right", "merge"}), [])
+        self.assertEqual([j.name for j in graph.ready({"fetch", "left", "right", "merge"})], [])
 
     def test_descendants_and_ancestors(self) -> None:
         graph = diamond(self.calls)

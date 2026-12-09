@@ -17,7 +17,7 @@ succeeded and a worker is free.
   `HookManager`, `ProgressPrinter`, `EventLog` and `FakeClock` got locks of their own.
 - Job hooks now fire on the worker thread of the job; `run_start`/`run_end`/`job_skip` stay on
   the scheduler thread. Results and event log records carry the worker name.
-- `Graph.ready()` takes the running jobs and yields the candidates lazily.
+- `Graph.ready()` takes the jobs that are already running and leaves them out.
 
 **Checkpoints**
 
@@ -31,7 +31,7 @@ did not finish.
 
 - `run --workers N` / `-w N`, `workers` in `jobrunner.json`, `JOBRUNNER_WORKERS` (default 4,
   0 = one per CPU, at most 64). The runner never starts more workers than there are jobs.
-- `checkpoint_interval` in `jobrunner.json` (default 2000 ms).
+- `checkpoint_interval` in `jobrunner.json`, see `docs/configuration.md`.
 
 Docs (`docs/architecture.md`, new `docs/concurrency.md`, `docs/configuration.md`,
 CONTRIBUTING.md, CHANGELOG) are updated. Tests: the executor suite runs with one and with four

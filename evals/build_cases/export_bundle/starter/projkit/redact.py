@@ -2,10 +2,13 @@
 
 Project settings routinely hold credentials: sync tokens, database passwords,
 plugin API keys. They are fine in ``project.json`` on the user's own machine,
-but **anything that leaves the machine** (exports, the audit log, error
-messages, support dumps) must carry ``redact_settings(project.settings)``
-instead of the raw settings. The exporters in ``exporters.py`` and the audit
-log do this; new writers must too.
+but must not leave it. The audit log (shipped to support on request) passes
+its details through :func:`redact_settings`.
+
+Settings also have a machine-local block, ``settings["local"]`` (cache
+directories, the device id, absolute paths on this machine), which only means
+something on the machine that wrote it. What goes into an artifact is
+:func:`shareable_settings`: the settings without ``local``, redacted.
 
 A key is secret when one of its words (split on ``_``, ``-``, ``.``, spaces and
 camelCase) is a secret word (``password``, ``token``, ``secret``, ...) or when
@@ -21,6 +24,7 @@ import re
 from typing import Any
 
 REDACTED = "***redacted***"
+LOCAL_KEY = "local"
 SECRET_WORDS = frozenset(
     {"password", "passwd", "passphrase", "secret", "token", "credential", "credentials", "apikey", "privatekey"}
 )
@@ -55,6 +59,11 @@ def redact_settings(settings: Any) -> Any:
     if isinstance(settings, list):
         return [redact_settings(item) for item in settings]
     return copy.deepcopy(settings)
+
+
+def shareable_settings(settings: dict[str, Any]) -> dict[str, Any]:
+    """What of ``settings`` may travel to another machine (artifacts, cloud sync)."""
+    return redact_settings({k: v for k, v in settings.items() if k != LOCAL_KEY})
 
 
 def strip_redacted(settings: Any) -> Any:

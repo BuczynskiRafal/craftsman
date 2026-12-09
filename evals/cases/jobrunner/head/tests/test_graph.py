@@ -49,12 +49,12 @@ class GraphTests(unittest.TestCase):
         self.assertEqual([j.name for j in graph.ready(set())], ["fetch"])
         self.assertEqual([j.name for j in graph.ready({"fetch"})], ["left", "right"])
         self.assertEqual([j.name for j in graph.ready({"fetch", "left"})], ["right"])
-        self.assertEqual(list(graph.ready({"fetch", "left", "right", "merge"})), [])
+        self.assertEqual([j.name for j in graph.ready({"fetch", "left", "right", "merge"})], [])
 
     def test_ready_leaves_out_running_jobs(self) -> None:
         graph = diamond(self.calls)
         self.assertEqual([j.name for j in graph.ready({"fetch"}, running={"left"})], ["right"])
-        self.assertEqual(list(graph.ready(set(), running={"fetch"})), [])
+        self.assertEqual([j.name for j in graph.ready(set(), running={"fetch"})], [])
 
     def test_ready_uses_priority(self) -> None:
         graph = Graph([job("a", self.calls.ok()), job("b", self.calls.ok(), priority=3), job("c", self.calls.ok(), ["a"])])

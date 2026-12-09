@@ -16,7 +16,7 @@ machine (a JSON export, a bundle)::
     {"schema_version": 3, "kind": "json-export" | "bundle",
      "generator": "projkit 2.4.0",
      "project": {"id", "name", "created_at", "updated_at"},
-     "settings": {... redacted ...},
+     "settings": {... shareable settings, see redact.py ...},
      "files": [{"path": "notes/a.md", "size": 12, "sha256": "..."}, ...]}
 
 Writers build manifests with :func:`build_manifest` and readers check them with
@@ -83,8 +83,8 @@ def build_manifest(
     """Artifact manifest for ``project``.
 
     ``entries`` are :func:`file_entry` dicts; they are sorted by path here.
-    ``settings`` must already be redacted (``redact.redact_settings``): this
-    function stores what it is given.
+    ``settings`` must already be fit to leave the machine (see ``redact.py``):
+    this function stores what it is given.
     """
     if kind not in ARTIFACT_KINDS:
         raise ManifestError(f"unknown artifact kind: {kind!r}")

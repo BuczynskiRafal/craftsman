@@ -18,9 +18,12 @@ A StateFile is shared by the worker threads of a run: every method takes the sta
 from __future__ import annotations
 
 import json
+import shutil
+import tempfile
 import threading
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Iterable, Iterator
 
 from jobrunner import fsutil
 from jobrunner.errors import StateFileError
@@ -28,6 +31,15 @@ from jobrunner.result import JobResult
 from jobrunner.status import Status, parse_status
 
 VERSION = 1
+
+
+@contextmanager
+def _holding(lock: threading.Lock, timeout: float) -> Iterator[bool]:
+    """Hold ``lock`` for the ``with`` block; yields False (and holds nothing) if it stays busy."""
+    acquired = lock.acquire(timeout=timeout)
+    yield acquired
+    if acquired:
+        lock.release()
 
 
 class StateFile:
@@ -133,9 +145,15 @@ class StateFile:
             return sorted(targets)
 
     def _write(self, data: dict[str, Any]) -> None:
-        """Write ``data`` to the state file (a checkpoint)."""
+        """Write a checkpoint: the JSON goes to a temp file, which then replaces the state file.
+
+        Unlike :meth:`save` this does not fsync: checkpoints are frequent, and losing the newest
+        one to a power cut only means that a few finished jobs run again.
+        """
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        fsutil.write_json(self.path, data)
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json", delete=False) as fh:
+            fh.write(fsutil.dump_json(data))
+        shutil.move(fh.name, self.path)
 
     def _snapshot(self) -> dict[str, Any]:
         """The serialisable form; the caller holds the lock."""
@@ -160,8 +178,8 @@ class StateFile:
         checkpoints are written in order. Returns False without writing when the lock is busy for
         longer than ``lock_timeout``; the executor then tries again at its next checkpoint.
         """
-        if not self._lock.acquire(timeout=self.lock_timeout):
-            return False
-        self._write(self._snapshot())
-        self._lock.release()
+        with _holding(self._lock, self.lock_timeout) as acquired:
+            if not acquired:
+                return False
+            self._write(self._snapshot())
         return True

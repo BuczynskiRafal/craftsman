@@ -2,7 +2,14 @@ from __future__ import annotations
 
 import unittest
 
-from projkit.redact import REDACTED, find_secrets, is_secret_key, redact_settings, strip_redacted
+from projkit.redact import (
+    REDACTED,
+    find_secrets,
+    is_secret_key,
+    redact_settings,
+    shareable_settings,
+    strip_redacted,
+)
 
 
 class RedactTests(unittest.TestCase):
@@ -36,6 +43,11 @@ class RedactTests(unittest.TestCase):
     def test_strip_redacted(self) -> None:
         redacted = redact_settings({"theme": "dark", "token": "t", "sync": {"password": "p", "on": True}})
         self.assertEqual(strip_redacted(redacted), {"theme": "dark", "sync": {"on": True}})
+
+    def test_shareable_settings_drop_the_local_block(self) -> None:
+        settings = {"theme": "dark", "local": {"cache_dir": "/home/a"}, "sync": {"token": "t"}}
+        self.assertEqual(shareable_settings(settings), {"theme": "dark", "sync": {"token": REDACTED}})
+        self.assertIn("local", settings, "input must not be modified")
 
     def test_find_secrets(self) -> None:
         self.assertEqual(
