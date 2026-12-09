@@ -57,6 +57,17 @@ class ValuationTests(StoreTestCase):
         self.assertEqual(val.item_count, 4)
 
 
+class LocationLedgerTests(StoreTestCase):
+    def test_follows_transfers(self) -> None:
+        self.seed()
+        inventory.transfer(self.store, "AB-12", "van-1")
+        inventory.issue(self.store, "AB-12", 5)
+        self.assertEqual(
+            reports.location_ledger(self.store),
+            {"MAIN": {"CD-34": 3}, "VAN-1": {"AB-12": 35}},
+        )
+
+
 class ReconcileTests(StoreTestCase):
     def test_clean_store(self) -> None:
         self.seed()

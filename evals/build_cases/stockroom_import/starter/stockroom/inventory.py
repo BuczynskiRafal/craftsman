@@ -1,17 +1,4 @@
-"""Item mutators: the public write API of the library.
-
-Every function here follows the same shape::
-
-    sku = normalize_sku(sku)                  # keys are normalized
-    with store.transaction() as snap:         # lock + one atomic commit
-        now = store.clock.now()               # aware UTC, injectable
-        ...change the item, set item.updated_at = now...
-        movements.record(snap, item, delta, reason, now, ...)   # if quantity changed
-        audit.record(snap, now, actor, "<action>", ...)
-
-New write paths (bulk tools included) must keep that shape so the reports,
-search and sync keep working on the data they produce.
-"""
+"""Item mutators: the public write API of the library, one item per call."""
 
 from __future__ import annotations
 
@@ -125,9 +112,10 @@ def count(store: Store, sku: str, counted: int, *, actor: str = "system") -> Ite
         item = _get(snap, sku)
         now = store.clock.now()
         delta = counted - item.quantity
-        item.quantity = counted
-        item.updated_at = now
-        movements.record(snap, item, delta, movements.COUNT, now, actor=actor)
+        if delta:
+            item.quantity = counted
+            item.updated_at = now
+            movements.record(snap, item, delta, movements.COUNT, now, actor=actor)
         audit.record(snap, now, actor, "stock.count", sku=sku, counted=counted, delta=delta)
     return item
 

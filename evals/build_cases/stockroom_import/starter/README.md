@@ -11,6 +11,7 @@ python -m stockroom --store stock.json receive AB-12 100 --ref PO-881
 python -m stockroom --store stock.json low-stock
 python -m stockroom --store stock.json weekly --week 2024-03-04
 python -m stockroom --store stock.json export items.csv
+python -m stockroom --store stock.json sync-prices supplier-prices.csv
 ```
 
 The store path can also come from `$STOCKROOM_STORE`.

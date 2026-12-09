@@ -86,6 +86,25 @@ class CliTests(CliTestCase):
         self.assertEqual(out.strip(), "applied=1 duplicates=0 rejected=1")
         self.assertIn("record 1: unknown SKU: ZZ", err)
 
+    def test_sync_prices_command(self) -> None:
+        self.seed()
+        sheet = os.path.join(self.tmp, "prices.csv")
+        with open(sheet, "w", encoding="utf-8-sig", newline="") as fh:
+            fh.write("SKU;Unit_Cost\r\nab-12;0,15\r\ncd-34;0,03\r\nzz;1\r\n")
+        code, out, err = self.cli("--actor", "buyer", "sync-prices", sheet)
+        self.assertEqual(code, 1)
+        self.assertEqual(out.strip(), "applied=1 unchanged=1 rejected=1")
+        self.assertIn("record 2: unknown SKU: ZZ", err)
+        snap = self.store.read()
+        self.assertEqual(snap.items["AB-12"].unit_cost_cents, 15)
+        self.assertEqual(snap.audit[-1].actor, "buyer")
+
+    def test_stock_at(self) -> None:
+        self.seed()
+        self.cli("transfer", "AB-12", "van-1")
+        code, out, _ = self.cli("stock-at", "van-1")
+        self.assertEqual((code, out.split()), (0, ["AB-12", "40"]))
+
     def test_location_commands(self) -> None:
         self.assertEqual(self.cli("add-location", "shelf-a", "Shelf A")[0], 0)
         code, out, _ = self.cli("locations")

@@ -1,7 +1,8 @@
 """Nightly sync with the webshop and the supplier price list.
 
 ``apply_sales`` books webshop orders as ``sale`` movements; ``apply_prices``
-updates unit costs from the supplier's list. Both are bulk operations and
+updates unit costs from the supplier's list (``read_price_list`` reads the
+spreadsheet the supplier mails us). Both are bulk operations and
 follow the bulk rules from docs/ARCHITECTURE.md:
 
 * the whole batch is one ``store.transaction()`` (one lock, one commit): a
@@ -13,6 +14,8 @@ follow the bulk rules from docs/ARCHITECTURE.md:
 
 from __future__ import annotations
 
+import csv
+import io
 from dataclasses import dataclass, field
 from typing import Any, Iterable
 
@@ -93,3 +96,62 @@ def apply_prices(store: Store, prices: Iterable[dict[str, Any]], *, actor: str =
             result.applied += 1
         audit.record(snap, now, actor, "sync.prices", applied=result.applied, rejected=len(result.rejected))
     return result
+
+
+def read_sheet(path: str) -> tuple[list[str], list[tuple[int, list[str]]]]:
+    """Read a CSV file saved from a spreadsheet program.
+
+    These files come from Excel or LibreOffice on whatever machine the sender
+    has, so:
+
+    * the text is UTF-8, often starting with a byte order mark; older Excel
+      versions ("CSV (Windows)") save Windows-1252 instead;
+    * the separator is ``,`` or, with European regional settings, ``;`` (the
+      amounts then have a decimal comma, which ``parse_money`` accepts);
+    * header cells come in any case, with stray spaces.
+
+    Returns the header (stripped, lower case) and the data rows as
+    ``(line, cells)`` where ``line`` is the row's line number in the file (the
+    header is line 1). Rows whose cells are all blank are left out. Raises
+    :class:`ValidationError` for an empty or unreadable file.
+    """
+    with open(path, "rb") as fh:
+        raw = fh.read()
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        try:
+            text = raw.decode("cp1252")
+        except UnicodeDecodeError:
+            raise ValidationError(f"{path}: not a text file") from None
+    first = text.split("\n", 1)[0]
+    delimiter = ";" if first.count(";") > first.count(",") else ","
+    reader = csv.reader(io.StringIO(text, newline=""), delimiter=delimiter)
+    try:
+        header = next(reader, None)
+        if header is None:
+            raise ValidationError(f"{path}: empty file")
+        rows: list[tuple[int, list[str]]] = []
+        while True:
+            line = reader.line_num + 1
+            cells = next(reader, None)
+            if cells is None:
+                break
+            if any(cell.strip() for cell in cells):
+                rows.append((line, cells))
+    except csv.Error as exc:
+        raise ValidationError(f"{path}: malformed CSV: {exc}") from None
+    return [cell.strip().lower() for cell in header], rows
+
+
+def read_price_list(path: str) -> list[dict[str, Any]]:
+    """Records for :func:`apply_prices` from the supplier's ``sku,unit_cost`` sheet."""
+    header, rows = read_sheet(path)
+    missing = [column for column in ("sku", "unit_cost") if column not in header]
+    if missing:
+        raise ValidationError(f"{path}: missing column(s): {', '.join(missing)}")
+    records = []
+    for _line, cells in rows:
+        record = dict(zip(header, (cell.strip() for cell in cells)))
+        records.append({"sku": record.get("sku", ""), "unit_cost": record.get("unit_cost", "")})
+    return records

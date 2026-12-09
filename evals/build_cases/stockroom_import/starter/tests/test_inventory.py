@@ -88,8 +88,12 @@ class StockTests(StoreTestCase):
 
     def test_count_unchanged_records_no_movement(self) -> None:
         before = len(self.store.read().movements)
+        self.clock.advance(hours=1)
         inventory.count(self.store, "AB-12", 40)
-        self.assertEqual(len(self.store.read().movements), before)
+        snap = self.store.read()
+        self.assertEqual(len(snap.movements), before)
+        self.assertEqual(snap.items["AB-12"].updated_at, T0)
+        self.assertEqual(snap.audit[-1].action, "stock.count")
 
     def test_transfer_moves_stock(self) -> None:
         item = inventory.transfer(self.store, "AB-12", "van-1")

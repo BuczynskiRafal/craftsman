@@ -80,7 +80,9 @@ class Movement:
 
     ``delta`` is signed: positive for stock coming in, negative for stock going
     out. ``reason`` is one of ``movements.REASONS``. ``ref`` is a free-form
-    reference (purchase order, sales order id, ...).
+    reference (purchase order, sales order id, ...). ``location`` is where the
+    stock came in or went out; moving an item books a pair of ``transfer``
+    movements (out at the old location, in at the new one).
     """
 
     sku: str

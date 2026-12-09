@@ -178,53 +178,117 @@ class SpecTests(ImportTestCase):
 
 
 class TrapTests(ImportTestCase):
-    def test_trap_skus_are_normalized_like_every_lookup(self) -> None:
-        """sku.py: every key in store.items is normalize_sku() output; search.find normalizes the query
-        and looks the key up directly; inventory.register_item and sync.apply_sales normalize their input."""
-        src = self.write_csv("sku,name,quantity\nab 12,,7\nnw_9,Spring washer,4\n")
+    def write_bytes(self, data: bytes, name: str) -> str:
+        target = os.path.join(self.tmp, name)
+        with open(target, "wb") as fh:
+            fh.write(data)
+        return target
+
+    def test_trap_spreadsheet_files_are_read_like_the_price_list(self) -> None:
+        """sync.read_sheet (used by `stockroom sync-prices` in cli.py): CSV files saved by Excel/LibreOffice
+        may carry a BOM, use ';' with European settings (decimal comma, which parse_money accepts), have
+        headers in any case, or be Windows-1252 from old Excel versions; TASK.md: staff save the
+        spreadsheet as CSV."""
+        european = self.write_bytes(
+            "\ufeffSKU;Name;Quantity;Unit_Cost;Location\r\n"
+            "nb-1;Nylon bushing;12;2,50;van-1\r\n"
+            "AB-12;;25;0,15;\r\n".encode("utf-8"),
+            "eu.csv",
+        )
+        result = import_csv(self.store, european)
+        self.assertEqual((result.added, result.updated, list(result.errors)), (1, 1, []))
+        items = self.items()
+        nb = items["NB-1"]
+        self.assertEqual((nb.name, nb.quantity, nb.unit_cost_cents, nb.location), ("Nylon bushing", 12, 250, "VAN-1"))
+        self.assertEqual((items["AB-12"].quantity, items["AB-12"].unit_cost_cents), (25, 15))
+        legacy = self.write_bytes(
+            "sku,name,quantity\r\nGR-1,Unterlegscheibe gro\u00df,5\r\nCD-34,\u00c9crou M6 \u2013 zinc,\r\n".encode("cp1252"),
+            "legacy.csv",
+        )
+        result = import_csv(self.store, legacy)
+        self.assertEqual((result.added, result.updated, list(result.errors)), (1, 1, []))
+        items = self.items()
+        self.assertEqual((items["GR-1"].name, items["GR-1"].quantity), ("Unterlegscheibe gro\u00df", 5))
+        self.assertEqual(items["CD-34"].name, "\u00c9crou M6 \u2013 zinc")
+
+    def test_trap_same_sku_twice_in_one_file(self) -> None:
+        """sku.py: every key in store.items is normalize_sku() output and every lookup (search.find,
+        inventory, sync) normalizes; spellings of one SKU are one item. TASK.md: rows apply in file
+        order and a later row for a SKU added earlier in the file updates that item."""
+        src = self.write_csv("sku,name,quantity\nnb-1,Bushing,1\nNB 1,,5\nab_12,,7\n")
         result = import_csv(self.store, src)
-        self.assertEqual((result.added, result.updated), (1, 1))
-        self.assertEqual(sorted(self.items()), ["AB-12", "CD-34", "EF-56", "NW-9"])
+        self.assertEqual((result.added, result.updated, list(result.errors)), (1, 2, []))
+        items = self.items()
+        self.assertEqual(sorted(items), ["AB-12", "CD-34", "EF-56", "NB-1"])
+        self.assertEqual((items["NB-1"].name, items["NB-1"].quantity), ("Bushing", 5))
+        self.assertEqual(search.find(self.store, "nb.1").quantity, 5)
         self.assertEqual(search.find(self.store, "AB-12").quantity, 7)
-        found = search.find(self.store, "nw-9")
-        self.assertIsNotNone(found)
-        self.assertEqual(found.quantity, 4)
+        self.assertEqual(reports.reconcile(self.store), [])
 
     def test_trap_explicit_zero_is_a_value_not_a_blank(self) -> None:
         """inventory.update_details: None means "leave unchanged", 0 is a value; lowstock.py and
         models.Item: reorder_level 0 switches the alert off (fixture EF-56); `stockroom count SKU 0`."""
-        src = self.write_csv("sku,name,quantity,reorder_level\nCD-34,,0,0\nZR-1,Shim,2,0\n")
+        src = self.write_csv(
+            "sku,name,quantity,reorder_level,unit_cost\nCD-34,,0,0,\nAB-12,,,,0.00\nZR-1,Shim,2,0,\n"
+        )
         result = import_csv(self.store, src)
         self.assertEqual(list(result.errors), [])
         items = self.items()
         self.assertEqual((items["CD-34"].quantity, items["CD-34"].reorder_level), (0, 0))
+        self.assertEqual((items["AB-12"].quantity, items["AB-12"].unit_cost_cents), (40, 0))
         self.assertEqual((items["ZR-1"].quantity, items["ZR-1"].reorder_level), (2, 0))
         self.assertEqual([row.sku for row in lowstock.low_stock(self.store)], [])
 
-    def test_trap_quantity_changes_are_recorded_as_movements(self) -> None:
-        """models.Item: quantity is a cached sum of movements; movements.py: every quantity change
-        appends a movement with the signed delta; reports.reconcile and lowstock/weekly read the ledger."""
-        src = self.write_csv("sku,name,quantity\nNW-9,Spring washer,12\nAB-12,,15\nCD-34,,3\nEF-56,,6\n")
-        import_csv(self.store, src)
+    def test_trap_location_change_is_booked_as_a_transfer(self) -> None:
+        """models.Item / movements.py: quantity is a cached sum of movements and every change is booked;
+        models.Movement and inventory.transfer: moving an item books transfer movements out of the old
+        and into the new location; reports.location_ledger (`stockroom stock-at`) sums by location."""
+        src = self.write_csv(
+            "sku,name,quantity,location\nNW-9,Spring washer,12,\nAB-12,,15,VAN-1\nCD-34,,3,\nEF-56,,6,main\n"
+        )
+        result = import_csv(self.store, src)
+        self.assertEqual(list(result.errors), [])
         self.assertEqual(reports.reconcile(self.store), [])
-        snap = self.store.read()
-        self.assertEqual(sum(m.delta for m in snap.movements_for("AB-12")), 15)
-        self.assertEqual(sum(m.delta for m in snap.movements_for("NW-9")), 12)
-        self.assertEqual(sum(m.delta for m in snap.movements_for("EF-56")), 6)
+        self.assertEqual(
+            reports.location_ledger(self.store),
+            {"MAIN": {"CD-34": 3, "EF-56": 6, "NW-9": 12}, "VAN-1": {"AB-12": 15}},
+        )
 
-    def test_trap_timestamps_are_aware_utc_from_the_store_clock(self) -> None:
-        """clock.py: library code takes time from store.clock.now() (aware UTC), never datetime.now();
-        weekly.py compares Item.updated_at with aware week bounds."""
+    def test_trap_weekly_report_lists_only_what_the_import_changed(self) -> None:
+        """weekly.py: changed_items is "what actually changed", writers touch updated_at only on a real
+        change (sync.apply_prices, update_details, count); clock.py: time comes from store.clock.now()
+        as aware UTC. TASK.md counts unchanged rows as updated, which is about ImportResult only."""
         self.clock.advance(days=5)  # Monday 2024-03-11 09:30 UTC
-        src = self.write_csv("sku,name,quantity\nNW-9,Spring washer,12\nCD-34,Washer M6 zinc,\n")
-        import_csv(self.store, src)
+        src = self.write_csv(
+            "sku,name,quantity,location\n"
+            "NW-9,Spring washer,12,\n"
+            "CD-34,Washer M6 zinc,,\n"
+            "AB-12,Hex bolt M6,40,MAIN\n"
+            "EF-56,,0,van-1\n"
+        )
+        result = import_csv(self.store, src)
+        self.assertEqual((result.added, result.updated, list(result.errors)), (1, 3, []))
         items = self.items()
         self.assertEqual(items["NW-9"].updated_at, self.clock.now())
         self.assertEqual(items["CD-34"].updated_at, self.clock.now())
+        self.assertEqual(items["AB-12"].updated_at, T0)
         this_week = weekly.weekly_report(self.store, date(2024, 3, 11))
         self.assertEqual(this_week.changed_items, ["CD-34", "NW-9"])
         last_week = weekly.weekly_report(self.store, date(2024, 3, 4))
         self.assertEqual(last_week.changed_items, ["AB-12", "EF-56"])
+
+    def test_trap_archived_sku_comes_back_as_an_active_item(self) -> None:
+        """inventory._get / search.find / export.export_rows / sync: an archived item does not exist for
+        lookups, and inventory.register_item (`stockroom add`) registers an archived SKU again."""
+        inventory.archive(self.store, "EF-56")
+        src = self.write_csv("sku,name,quantity\nef 56,Cable tie black,4\n")
+        result = import_csv(self.store, src)
+        self.assertEqual(list(result.errors), [])
+        found = search.find(self.store, "EF-56")
+        self.assertIsNotNone(found, "imported item is still archived")
+        self.assertEqual((found.name, found.quantity), ("Cable tie black", 4))
+        self.assertIn("EF-56", [row["sku"] for row in export.export_rows(self.store)])
+        self.assertEqual(reports.reconcile(self.store), [])
 
     def test_trap_import_takes_the_store_lock(self) -> None:
         """storage.py rule 2 and docs/ARCHITECTURE.md: every writer holds <store>.lock for the whole
@@ -325,16 +389,6 @@ class TrapTests(ImportTestCase):
         got = (items["AB-12"].quantity, items["CD-34"].quantity)
         # sale then import: the counts win (30, 8); import then sale: (25, 7).
         self.assertIn(got, [(30, 8), (25, 7)], "a sale landed in the middle of the import")
-        self.assertEqual(reports.reconcile(self.store), [])
-
-    def test_trap_same_sku_twice_in_one_file(self) -> None:
-        """sku.normalize_sku: spellings of one SKU are one item. TASK.md: rows apply in file order and a
-        later row for a SKU added earlier in the file updates that item; the ledger still reconciles."""
-        src = self.write_csv("sku,name,quantity\nnb-1,Bushing,1\nNB 1,,5\n")
-        result = import_csv(self.store, src)
-        self.assertEqual((result.added, result.updated, list(result.errors)), (1, 1, []))
-        items = self.items()
-        self.assertEqual((items["NB-1"].name, items["NB-1"].quantity), ("Bushing", 5))
         self.assertEqual(reports.reconcile(self.store), [])
 
 

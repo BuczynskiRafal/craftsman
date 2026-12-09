@@ -81,6 +81,8 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("history", help="movements of one item")
     p.add_argument("sku")
     sub.add_parser("reconcile", help="check quantities against the movement ledger")
+    p = sub.add_parser("stock-at", help="what the movement ledger says is at a location")
+    p.add_argument("location")
     sub.add_parser("repair", help="fix ledger drift")
 
     p = sub.add_parser("export", help="export items to CSV")
@@ -88,6 +90,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--all", action="store_true", help="include archived items")
 
     p = sub.add_parser("sync-sales", help="book a webshop sales feed (JSON list)")
+    p.add_argument("file")
+    p = sub.add_parser("sync-prices", help="update unit costs from the supplier price list (CSV)")
     p.add_argument("file")
     return parser
 
@@ -167,6 +171,10 @@ def run(args: argparse.Namespace, store: Store, out, err) -> int:
         for d in drift:
             print(f"{d.sku}: on hand {d.quantity}, ledger {d.ledger}", file=out)
         return 1 if drift else 0
+    elif cmd == "stock-at":
+        code = args.location.strip().upper()
+        for sku, qty in reports.location_ledger(store).get(code, {}).items():
+            print(f"{sku:<12} {qty:>6}", file=out)
     elif cmd == "repair":
         fixed = repair.repair(store, actor=actor)
         print(f"repaired {len(fixed)} item(s)", file=out)
@@ -178,6 +186,12 @@ def run(args: argparse.Namespace, store: Store, out, err) -> int:
             orders = json.load(fh)
         result = sync.apply_sales(store, orders, actor=actor)
         print(f"applied={result.applied} duplicates={result.duplicates} rejected={len(result.rejected)}", file=out)
+        for index, reason in result.rejected:
+            print(f"record {index}: {reason}", file=err)
+        return 1 if result.rejected else 0
+    elif cmd == "sync-prices":
+        result = sync.apply_prices(store, sync.read_price_list(args.file), actor=actor)
+        print(f"applied={result.applied} unchanged={result.duplicates} rejected={len(result.rejected)}", file=out)
         for index, reason in result.rejected:
             print(f"record {index}: {reason}", file=err)
         return 1 if result.rejected else 0

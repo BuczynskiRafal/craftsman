@@ -46,3 +46,23 @@ def reconcile(store: Store) -> list[Discrepancy]:
     for sku in sorted(set(ledger) - set(snap.items)):
         out.append(Discrepancy(sku, 0, ledger[sku]))
     return out
+
+
+def location_ledger(store: Store) -> dict[str, dict[str, int]]:
+    """Stock per location according to the movement ledger: ``{code: {sku: qty}}``.
+
+    The van check (``stockroom stock-at VAN-1``) uses this: it sums the deltas
+    by ``Movement.location``, so it agrees with the items only while every
+    change of an item's location is booked as a transfer. Zero balances are
+    left out.
+    """
+    snap = store.read()
+    totals: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
+    for m in snap.movements:
+        totals[m.location][m.sku] += m.delta
+    out: dict[str, dict[str, int]] = {}
+    for code in sorted(totals):
+        skus = {sku: qty for sku, qty in sorted(totals[code].items()) if qty}
+        if skus:
+            out[code] = skus
+    return out

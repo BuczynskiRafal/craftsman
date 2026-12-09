@@ -2,6 +2,11 @@
 
 A week is ``[week_start 00:00 UTC, week_start + 7 days)``. Stored timestamps
 are compared with these aware bounds (see clock.py).
+
+``changed_items`` lists the items whose ``updated_at`` falls in the week. The
+buyers read it as "what actually changed", so writers only touch
+``updated_at`` when they change something: a price list or a stocktake that
+confirms what is already stored leaves it alone (see ``sync.apply_prices``).
 """
 
 from __future__ import annotations

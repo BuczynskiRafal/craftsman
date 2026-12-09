@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+import os
 import unittest
 
 from stockroom import inventory, reports, search, sync
-from stockroom.errors import StoreBusy
+from stockroom.errors import StoreBusy, ValidationError
 
-from tests.helpers import StoreTestCase
+from tests.helpers import T0, StoreTestCase
 
 
 class SearchTests(StoreTestCase):
@@ -114,6 +115,39 @@ class SyncPricesTests(StoreTestCase):
         )
         self.assertEqual((result.applied, result.duplicates, len(result.rejected)), (1, 1, 1))
         self.assertEqual(self.store.read().items["AB-12"].unit_cost_cents, 13)
+
+    def test_unchanged_price_does_not_touch_the_item(self) -> None:
+        self.seed()
+        self.clock.advance(days=1)
+        sync.apply_prices(self.store, [{"sku": "AB-12", "unit_cost": "0.12"}])
+        self.assertEqual(self.store.read().items["AB-12"].updated_at, T0)
+
+    def write(self, name: str, data: bytes) -> str:
+        path = os.path.join(self.tmp, name)
+        with open(path, "wb") as fh:
+            fh.write(data)
+        return path
+
+    def test_price_list_from_excel(self) -> None:
+        plain = self.write("plain.csv", b"sku,unit_cost\nab-12,0.125\n")
+        self.assertEqual(sync.read_price_list(plain), [{"sku": "ab-12", "unit_cost": "0.125"}])
+        european = self.write("eu.csv", "\ufeffSKU ; Unit_Cost;Note\r\nab-12;0,125;\r\n;;\r\ncd-34; 0,03 ;x\r\n".encode("utf-8"))
+        self.assertEqual(
+            sync.read_price_list(european),
+            [{"sku": "ab-12", "unit_cost": "0,125"}, {"sku": "cd-34", "unit_cost": "0,03"}],
+        )
+
+    def test_sheet_line_numbers_and_legacy_encoding(self) -> None:
+        legacy = self.write("old.csv", "sku,name\r\n\r\nAB-12,Mutter groß\r\n".encode("cp1252"))
+        header, rows = sync.read_sheet(legacy)
+        self.assertEqual(header, ["sku", "name"])
+        self.assertEqual(rows, [(3, ["AB-12", "Mutter groß"])])
+
+    def test_price_list_needs_its_columns(self) -> None:
+        with self.assertRaises(ValidationError):
+            sync.read_price_list(self.write("bad.csv", b"sku,price\nab-12,1\n"))
+        with self.assertRaises(ValidationError):
+            sync.read_price_list(self.write("empty.csv", b""))
 
 
 if __name__ == "__main__":

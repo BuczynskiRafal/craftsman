@@ -15,7 +15,7 @@
 | `audit.py`     | audit trail                                                 |
 | `search.py`    | `find` / `search`                                           |
 | `lowstock.py`  | low-stock report                                            |
-| `reports.py`   | valuation, ledger reconciliation                            |
+| `reports.py`   | valuation, ledger reconciliation, stock per location        |
 | `weekly.py`    | weekly activity report (cron, Mondays)                      |
 | `sync.py`      | webshop sales and supplier prices (cron, nightly)           |
 | `export.py`    | CSV export                                                  |

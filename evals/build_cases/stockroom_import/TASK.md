@@ -1,8 +1,8 @@
 # Bulk import items from a CSV file
 
 Stocktakes and supplier onboarding currently mean typing hundreds of `stockroom add` / `stockroom count`
-commands. Warehouse staff want to load a spreadsheet instead. Add a `stockroom import FILE.csv` command and
-the library function behind it:
+commands. Warehouse staff keep the stock list in a spreadsheet and want to load it (saved as CSV) instead.
+Add a `stockroom import FILE.csv` command and the library function behind it:
 
     from stockroom.importer import import_csv, ImportResult, RowError
     result = import_csv(store, path)   # store: stockroom.storage.Store, path: str
